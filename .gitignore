@@ -1,0 +1,14 @@
+node_modules/
+.next/
+dist/
+build/
+out/
+.env
+.env.local
+.env*.local
+*.tsbuildinfo
+.turbo/
+coverage/
+playwright-report/
+test-results/
+apps/extension/dist/

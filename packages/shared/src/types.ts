@@ -1,0 +1,97 @@
+export type CaptureType = 'screenshot' | 'highlight' | 'webpage' | 'note';
+
+export type AIProviderType = 'cloud' | 'local' | 'fallback' | 'none';
+
+export type ProcessingStatus = 'pending' | 'processing' | 'completed' | 'failed';
+
+export type SyncStatus = 'synced' | 'pending_upload' | 'local_processed' | 'needs_upgrade';
+
+export interface Notebook {
+  id: string;
+  user_id: string;
+  name: string;
+  description: string | null;
+  icon: string;
+  color: string;
+  is_ai_generated: boolean;
+  created_at: string;
+  updated_at: string;
+  capture_count?: number;
+}
+
+export interface Capture {
+  id: string;
+  user_id: string;
+  notebook_id: string | null;
+  type: CaptureType;
+  title: string;
+  raw_content: string | null;
+  extracted_text: string | null;
+  visual_explanation: string | null;
+  summary: string | null;
+  key_concepts: string[];
+  source_url: string | null;
+  source_domain: string | null;
+  screenshot_path: string | null;
+  screenshot_url?: string | null;
+  captured_at: string;
+  ai_provider: AIProviderType;
+  needs_visual_analysis: boolean;
+  processing_status: ProcessingStatus;
+  created_at: string;
+  updated_at: string;
+  notebook?: Notebook | null;
+}
+
+export interface CaptureChunk {
+  id: string;
+  capture_id: string;
+  chunk_index: number;
+  content: string;
+}
+
+export interface AIAnalysisResult {
+  title: string;
+  summary: string;
+  visual_explanation: string | null;
+  ocr_text: string | null;
+  key_concepts: string[];
+  suggested_notebook: string;
+}
+
+export interface SearchFilters {
+  notebook_id?: string;
+  type?: CaptureType;
+  concept?: string;
+  from_date?: string;
+  to_date?: string;
+  limit?: number;
+}
+
+export interface SearchResult {
+  capture: Capture;
+  score: number;
+  match_source: 'semantic' | 'keyword' | 'hybrid' | 'local';
+  matched_snippet?: string;
+}
+
+export interface AIRuntimeSettings {
+  cloudApiKey?: string;
+  cloudModel?: string;
+  cloudEmbeddingModel?: string;
+  ollamaBaseUrl: string;
+  ollamaVisionModel: string;
+  ollamaTextModel: string;
+  ollamaEmbedModel: string;
+  preferOffline?: boolean;
+}
+
+export interface AIHealthStatus {
+  online: boolean;
+  cloudConfigured: boolean;
+  ollamaReachable: boolean;
+  ollamaModels: string[];
+  hasOllamaVision: boolean;
+  hasOllamaText: boolean;
+  hasOllamaEmbed: boolean;
+}

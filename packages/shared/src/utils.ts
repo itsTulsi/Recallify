@@ -1,0 +1,99 @@
+import type { Capture } from './types';
+
+/**
+ * Extracts a clean hostname (without leading www.) from a URL string.
+ */
+export function extractDomain(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    const hostname = new URL(url).hostname;
+    return hostname.replace(/^www\./i, '');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Builds the canonical searchable text representation of a capture
+ * for embedding generation and local semantic/keyword indexing.
+ */
+export function buildSearchableCaptureText(
+  capture: Pick<
+    Capture,
+    'title' | 'summary' | 'visual_explanation' | 'extracted_text' | 'raw_content' | 'key_concepts' | 'source_url'
+  >
+): string {
+  const parts = [
+    capture.title ? `Title: ${capture.title}` : '',
+    capture.summary ? `Summary: ${capture.summary}` : '',
+    capture.visual_explanation ? `Visual Explanation: ${capture.visual_explanation}` : '',
+    capture.key_concepts?.length ? `Concepts: ${capture.key_concepts.join(', ')}` : '',
+    capture.extracted_text ? `Extracted Text: ${capture.extracted_text}` : '',
+    capture.raw_content ? `Content: ${capture.raw_content}` : '',
+    capture.source_url ? `Source: ${capture.source_url}` : '',
+  ].filter(Boolean);
+
+  return parts.join('\n\n');
+}
+
+/**
+ * Splits long text into overlapping chunks for chunk-level vector indexing.
+ */
+export function chunkText(text: string, maxChars = 1400, overlapChars = 200): string[] {
+  const normalized = text.replace(/\r\n/g, '\n').trim();
+  if (!normalized) return [];
+  if (normalized.length <= maxChars) return [normalized];
+
+  const chunks: string[] = [];
+  let start = 0;
+
+  while (start < normalized.length) {
+    let end = Math.min(start + maxChars, normalized.length);
+    if (end < normalized.length) {
+      const lastBreak = Math.max(
+        normalized.lastIndexOf('\n\n', end),
+        normalized.lastIndexOf('. ', end),
+        normalized.lastIndexOf(' ', end)
+      );
+      if (lastBreak > start + Math.floor(maxChars * 0.5)) {
+        end = lastBreak + 1;
+      }
+    }
+
+    const slice = normalized.slice(start, end).trim();
+    if (slice) chunks.push(slice);
+
+    if (end >= normalized.length) break;
+    start = Math.max(end - overlapChars, start + 1);
+  }
+
+  return chunks;
+}
+
+/**
+ * Computes cosine similarity between two equal-length vectors.
+ */
+export function cosineSimilarity(a: number[], b: number[]): number {
+  if (a.length === 0 || a.length !== b.length) return 0;
+  let dot = 0;
+  let magA = 0;
+  let magB = 0;
+
+  for (let i = 0; i < a.length; i++) {
+    const va = a[i] ?? 0;
+    const vb = b[i] ?? 0;
+    dot += va * vb;
+    magA += va * va;
+    magB += vb * vb;
+  }
+
+  const denom = Math.sqrt(magA) * Math.sqrt(magB);
+  return denom === 0 ? 0 : dot / denom;
+}
+
+/**
+ * Normalizes a concept/tag label for consistent matching.
+ */
+export function normalizeConcept(concept: string): string {
+  return concept.trim().replace(/\s+/g, ' ');
+}
