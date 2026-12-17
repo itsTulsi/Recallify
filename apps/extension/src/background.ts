@@ -92,9 +92,33 @@ async function notifyDashboardTabs(appUrl: string): Promise<void> {
   }
 }
 
+async function ensureContentScript(tabId: number): Promise<void> {
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ['content.js'],
+    });
+  } catch {
+    // Restricted URLs (e.g. chrome://) disallow script injection
+  }
+}
+
+async function sendToTabWithInject<T = unknown>(tabId: number, message: unknown): Promise<T | null> {
+  try {
+    return (await chrome.tabs.sendMessage(tabId, message)) as T;
+  } catch {
+    await ensureContentScript(tabId);
+    try {
+      return (await chrome.tabs.sendMessage(tabId, message)) as T;
+    } catch {
+      return null;
+    }
+  }
+}
+
 async function showTabToast(tabId: number | undefined, text: string, isError = false): Promise<void> {
   if (!tabId) return;
-  await chrome.tabs.sendMessage(tabId, { action: 'SHOW_TOAST', text, isError }).catch(() => undefined);
+  await sendToTabWithInject(tabId, { action: 'SHOW_TOAST', text, isError });
 }
 
 /**
@@ -197,31 +221,74 @@ function triggerQueueProcessor(): Promise<void> {
   return queueProcessingPromise;
 }
 
+async function decodeImageBitmap(dataUrl: string): Promise<ImageBitmap> {
+  const res = await fetch(dataUrl);
+  const blob = await res.blob();
+  return createImageBitmap(blob);
+}
+
+async function canvasToPngDataUrl(canvas: OffscreenCanvas): Promise<string> {
+  const outBlob = await canvas.convertToBlob({ type: 'image/png' });
+  const bytes = new Uint8Array(await outBlob.arrayBuffer());
+  let binary = '';
+  const chunkSize = 8192;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return `data:image/png;base64,${btoa(binary)}`;
+}
+
 async function cropDataUrl(
   dataUrl: string,
   rect: { x: number; y: number; width: number; height: number; devicePixelRatio: number }
 ): Promise<string> {
-  const res = await fetch(dataUrl);
-  const blob = await res.blob();
-  const bitmap = await createImageBitmap(blob);
-
+  const bitmap = await decodeImageBitmap(dataUrl);
   const sx = Math.max(0, Math.round(rect.x * rect.devicePixelRatio));
   const sy = Math.max(0, Math.round(rect.y * rect.devicePixelRatio));
-  const sw = Math.min(bitmap.width - sx, Math.round(rect.width * rect.devicePixelRatio));
-  const sh = Math.min(bitmap.height - sy, Math.round(rect.height * rect.devicePixelRatio));
+  const sw = Math.max(1, Math.min(bitmap.width - sx, Math.round(rect.width * rect.devicePixelRatio)));
+  const sh = Math.max(1, Math.min(bitmap.height - sy, Math.round(rect.height * rect.devicePixelRatio)));
 
-  const canvas = new OffscreenCanvas(Math.max(1, sw), Math.max(1, sh));
+  const canvas = new OffscreenCanvas(sw, sh);
   const ctx = canvas.getContext('2d');
   if (!ctx) return dataUrl;
   ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, sw, sh);
-  const outBlob = await canvas.convertToBlob({ type: 'image/png' });
-  const buf = await outBlob.arrayBuffer();
-  const bytes = new Uint8Array(buf);
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]!);
+  return canvasToPngDataUrl(canvas);
+}
+
+async function cropFreeformDataUrl(
+  dataUrl: string,
+  selection: {
+    points: Array<{ x: number; y: number }>;
+    bbox: { x: number; y: number; width: number; height: number };
+    devicePixelRatio: number;
   }
-  return `data:image/png;base64,${btoa(binary)}`;
+): Promise<string> {
+  const bitmap = await decodeImageBitmap(dataUrl);
+  const dpr = selection.devicePixelRatio || 1;
+  const sx = Math.max(0, Math.round(selection.bbox.x * dpr));
+  const sy = Math.max(0, Math.round(selection.bbox.y * dpr));
+  const sw = Math.max(1, Math.min(bitmap.width - sx, Math.round(selection.bbox.width * dpr)));
+  const sh = Math.max(1, Math.min(bitmap.height - sy, Math.round(selection.bbox.height * dpr)));
+
+  const canvas = new OffscreenCanvas(sw, sh);
+  const ctx = canvas.getContext('2d');
+  if (!ctx || selection.points.length < 3) return dataUrl;
+
+  ctx.save();
+  ctx.beginPath();
+  selection.points.forEach((pt, idx) => {
+    const px = pt.x * dpr - sx;
+    const py = pt.y * dpr - sy;
+    if (idx === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  });
+  // Explicitly join ending point back to starting point
+  ctx.closePath();
+  ctx.clip();
+  ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, sw, sh);
+  ctx.restore();
+
+  return canvasToPngDataUrl(canvas);
 }
 
 async function submitCapture(
@@ -266,22 +333,107 @@ async function submitCapture(
   return { status: 'queued', queueLength: queue.length };
 }
 
-async function captureActiveTabScreenshot(tab: chrome.tabs.Tab): Promise<{
+const lastShortcutByTab = new Map<number, { source: 'command' | 'keydown'; at: number }>();
+
+async function captureActiveTabScreenshot(
+  tab: chrome.tabs.Tab,
+  shortcutSource?: 'command' | 'keydown'
+): Promise<{
   status: 'queued' | 'duplicate' | 'error';
   queueLength?: number;
 }> {
   if (!tab.id) return { status: 'error' };
-  const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
-  return submitCapture(
-    {
-      type: 'screenshot',
-      title: tab.title || undefined,
-      source_url: tab.url || null,
-      image_base64: dataUrl,
-      image_mime_type: 'image/png',
-    },
-    tab.id
-  );
+
+  if (shortcutSource) {
+    const prev = lastShortcutByTab.get(tab.id);
+    const now = Date.now();
+    // Deduplicate only when both Chrome command and content keydown fire for one keypress
+    if (prev && prev.source !== shortcutSource && now - prev.at < 500) {
+      return { status: 'duplicate' };
+    }
+    lastShortcutByTab.set(tab.id, { source: shortcutSource, at: now });
+  }
+
+  try {
+    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+    return submitCapture(
+      {
+        type: 'screenshot',
+        title: tab.title || undefined,
+        source_url: tab.url || null,
+        image_base64: dataUrl,
+        image_mime_type: 'image/png',
+      },
+      tab.id
+    );
+  } catch {
+    await showTabToast(tab.id, 'Cannot capture screenshot on this restricted browser page.', true);
+    return { status: 'error' };
+  }
+}
+
+async function runRegionCapture(tab: chrome.tabs.Tab): Promise<{
+  status?: 'queued' | 'duplicate' | 'error';
+  queueLength?: number;
+  cancelled?: boolean;
+}> {
+  if (!tab.id) return { status: 'error' };
+  const resp = await sendToTabWithInject<{
+    rect: { x: number; y: number; width: number; height: number; devicePixelRatio: number } | null;
+  }>(tab.id, { action: 'SELECT_REGION' });
+  if (!resp?.rect) return { cancelled: true };
+
+  try {
+    const fullDataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+    const cropped = await cropDataUrl(fullDataUrl, resp.rect);
+    return submitCapture(
+      {
+        type: 'screenshot',
+        title: tab.title || undefined,
+        source_url: tab.url || null,
+        image_base64: cropped,
+        image_mime_type: 'image/png',
+      },
+      tab.id
+    );
+  } catch {
+    await showTabToast(tab.id, 'Failed to capture cropped region.', true);
+    return { status: 'error' };
+  }
+}
+
+async function runFreeformCapture(tab: chrome.tabs.Tab): Promise<{
+  status?: 'queued' | 'duplicate' | 'error';
+  queueLength?: number;
+  cancelled?: boolean;
+}> {
+  if (!tab.id) return { status: 'error' };
+  const resp = await sendToTabWithInject<{
+    selection: {
+      points: Array<{ x: number; y: number }>;
+      bbox: { x: number; y: number; width: number; height: number };
+      devicePixelRatio: number;
+    } | null;
+  }>(tab.id, { action: 'SELECT_FREEFORM' });
+  if (!resp?.selection) return { cancelled: true };
+
+  try {
+    const fullDataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+    const cropped = await cropFreeformDataUrl(fullDataUrl, resp.selection);
+    return submitCapture(
+      {
+        type: 'screenshot',
+        title: tab.title || undefined,
+        source_url: tab.url || null,
+        image_base64: cropped,
+        image_mime_type: 'image/png',
+      },
+      tab.id
+    );
+  } catch {
+    await showTabToast(tab.id, 'Failed to capture freeform region.', true);
+    return { status: 'error' };
+  }
 }
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -317,9 +469,9 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 
 chrome.commands.onCommand.addListener(async (command) => {
   if (command === 'capture-screenshot') {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     if (tab) {
-      await captureActiveTabScreenshot(tab);
+      await captureActiveTabScreenshot(tab, 'command');
     }
   }
 });
@@ -341,11 +493,11 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   }
 
   if (info.menuItemId === 'recallify-save-page') {
-    const page = (await chrome.tabs.sendMessage(tab.id, { action: 'EXTRACT_PAGE' }).catch(() => null)) as {
+    const page = await sendToTabWithInject<{
       title: string;
       text: string;
       url: string;
-    } | null;
+    }>(tab.id, { action: 'EXTRACT_PAGE' });
 
     await submitCapture(
       {
@@ -364,44 +516,43 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   }
 });
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.action === 'CAPTURE_FROM_POPUP') {
     submitCapture(message.payload, message.tabId).then(sendResponse);
     return true;
   }
 
   if (message.action === 'CAPTURE_VISIBLE_SCREENSHOT') {
-    chrome.tabs.query({ active: true, currentWindow: true }, async (tabs) => {
-      const tab = tabs[0];
+    (async () => {
+      const tab = sender.tab ?? (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0];
       if (!tab?.id) return sendResponse({ status: 'error' });
-      const result = await captureActiveTabScreenshot(tab);
+      const result = await captureActiveTabScreenshot(
+        tab,
+        message.source === 'keydown' ? 'keydown' : undefined
+      );
       sendResponse(result);
+    })();
+    return true;
+  }
+
+  if (message.action === 'START_REGION_CAPTURE' || message.action === 'START_FREEFORM_CAPTURE') {
+    chrome.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => {
+      sendResponse({ started: Boolean(tab?.id) });
+      if (tab?.id) {
+        if (message.action === 'START_FREEFORM_CAPTURE') {
+          void runFreeformCapture(tab);
+        } else {
+          void runRegionCapture(tab);
+        }
+      }
     });
     return true;
   }
 
   if (message.action === 'CAPTURE_REGION_SCREENSHOT') {
-    chrome.tabs.query({ active: true, currentWindow: true }, async (tabs) => {
-      const tab = tabs[0];
+    chrome.tabs.query({ active: true, lastFocusedWindow: true }).then(async ([tab]) => {
       if (!tab?.id) return sendResponse({ status: 'error' });
-      const resp = (await chrome.tabs.sendMessage(tab.id, { action: 'SELECT_REGION' }).catch(() => null)) as {
-        rect: { x: number; y: number; width: number; height: number; devicePixelRatio: number } | null;
-      } | null;
-      if (!resp?.rect) return sendResponse({ cancelled: true });
-
-      const fullDataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
-      const cropped = await cropDataUrl(fullDataUrl, resp.rect);
-      const result = await submitCapture(
-        {
-          type: 'screenshot',
-          title: tab.title || undefined,
-          source_url: tab.url || null,
-          image_base64: cropped,
-          image_mime_type: 'image/png',
-        },
-        tab.id
-      );
-      sendResponse(result);
+      sendResponse(await runRegionCapture(tab));
     });
     return true;
   }

@@ -98,56 +98,28 @@ export function App() {
     });
   }
 
-  function handleSaveHighlight() {
+  function handleScreenshot(mode: 'visible' | 'region' | 'freeform') {
     setBusy(true);
     setStatus(null);
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      const tab = tabs[0];
-      if (!tab?.id) return setBusy(false);
-      chrome.tabs.sendMessage(tab.id, { action: 'GET_SELECTION' }, (sel) => {
-        if (!sel?.text) {
-          setBusy(false);
-          setStatus('Select text on the page first.');
-          return;
-        }
-        chrome.runtime.sendMessage(
-          {
-            action: 'CAPTURE_FROM_POPUP',
-            tabId: tab.id,
-            payload: {
-              type: 'highlight',
-              title: sel.title,
-              raw_content: sel.text,
-              source_url: sel.url,
-            },
-          },
-          (resp) => {
-            setBusy(false);
-            setStatus(`Highlight queued (#${resp?.queueLength ?? 1}).`);
-            refreshStatus();
-          }
-        );
+    if (mode === 'region' || mode === 'freeform') {
+      const action = mode === 'freeform' ? 'START_FREEFORM_CAPTURE' : 'START_REGION_CAPTURE';
+      chrome.runtime.sendMessage({ action }, () => {
+        window.close();
       });
-    });
-  }
+      return;
+    }
 
-  function handleScreenshot(region: boolean) {
-    setBusy(true);
-    setStatus(null);
-    chrome.runtime.sendMessage(
-      { action: region ? 'CAPTURE_REGION_SCREENSHOT' : 'CAPTURE_VISIBLE_SCREENSHOT' },
-      (resp) => {
-        setBusy(false);
-        if (resp?.cancelled) {
-          setStatus('Region capture cancelled.');
-        } else if (resp?.status === 'duplicate') {
-          setStatus('Exact duplicate screenshot ignored.');
-        } else {
-          setStatus(`Screenshot queued (#${resp?.queueLength ?? 1}) — AI processing one by one.`);
-        }
-        refreshStatus();
+    chrome.runtime.sendMessage({ action: 'CAPTURE_VISIBLE_SCREENSHOT' }, (resp) => {
+      setBusy(false);
+      if (resp?.status === 'duplicate') {
+        setStatus('Exact duplicate screenshot ignored.');
+      } else if (resp?.status === 'error') {
+        setStatus('Could not capture this browser page.');
+      } else {
+        setStatus(`Screenshot queued (#${resp?.queueLength ?? 1}) — AI processing one by one.`);
       }
-    );
+      refreshStatus();
+    });
   }
 
   return (
@@ -160,7 +132,7 @@ export function App() {
               ? `Processing ${queueCount} in queue...`
               : readyCount > 0
                 ? `${readyCount} analyzed · open dashboard`
-                : 'Shortcut: Alt+Shift+S (Screenshot)'}
+                : 'Shortcut: Ctrl+Shift+S (Screenshot)'}
           </div>
         </div>
         <button
@@ -201,10 +173,10 @@ export function App() {
       ) : (
         <>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 12 }}>
-            <ActionBtn disabled={busy} onClick={() => handleScreenshot(false)} label="Screenshot Tab" />
-            <ActionBtn disabled={busy} onClick={() => handleScreenshot(true)} label="Crop Region" />
+            <ActionBtn disabled={busy} onClick={() => handleScreenshot('visible')} label="Screenshot Tab" />
+            <ActionBtn disabled={busy} onClick={() => handleScreenshot('region')} label="Crop Region" />
+            <ActionBtn disabled={busy} onClick={() => handleScreenshot('freeform')} label="Freeform Crop" />
             <ActionBtn disabled={busy} onClick={handleClipWebpage} label="Clip Webpage" />
-            <ActionBtn disabled={busy} onClick={handleSaveHighlight} label="Save Selection" />
           </div>
 
           <form onSubmit={handleQuickNote} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
