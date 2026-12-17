@@ -1,6 +1,7 @@
+import { ipv4Fetch } from '@/lib/node-dns';
 import { NextResponse } from 'next/server';
 import { AIOrchestrator } from '@recallify/ai';
-import { isSupabaseConfigured } from '@recallify/db';
+import { checkDatabaseHealth, isDatabaseConfigured } from '@recallify/db';
 import { getServerAISettings } from '@/lib/settings';
 
 export async function POST(request: Request) {
@@ -9,22 +10,30 @@ export async function POST(request: Request) {
   };
 
   const settings = getServerAISettings(body.ai_settings);
-  const orchestrator = new AIOrchestrator(settings);
-  const aiHealth = await orchestrator.getHealth(true);
+  const orchestrator = new AIOrchestrator(settings, { fetchFn: ipv4Fetch });
+  const [aiHealth, dbReachable] = await Promise.all([
+    orchestrator.getHealth(true),
+    checkDatabaseHealth(),
+  ]);
 
   return NextResponse.json({
-    supabaseConfigured: isSupabaseConfigured(),
+    dbConfigured: isDatabaseConfigured(),
+    dbReachable,
     aiHealth,
   });
 }
 
 export async function GET() {
   const settings = getServerAISettings();
-  const orchestrator = new AIOrchestrator(settings);
-  const aiHealth = await orchestrator.getHealth(true);
+  const orchestrator = new AIOrchestrator(settings, { fetchFn: ipv4Fetch });
+  const [aiHealth, dbReachable] = await Promise.all([
+    orchestrator.getHealth(true),
+    checkDatabaseHealth(),
+  ]);
 
   return NextResponse.json({
-    supabaseConfigured: isSupabaseConfigured(),
+    dbConfigured: isDatabaseConfigured(),
+    dbReachable,
     aiHealth,
   });
 }

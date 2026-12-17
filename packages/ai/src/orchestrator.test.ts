@@ -17,6 +17,25 @@ describe('parseAIAnalysisResponse', () => {
     expect(parsed.visual_explanation).toContain('Producer, Kafka Topic');
     expect(parsed.ocr_text).toBe('OrderService -> Kafka -> BillingWorker');
   });
+
+  it('repairs unescaped LaTeX backslashes and preserves already-escaped LaTeX', () => {
+    const raw = String.raw`{
+      "title": "Gradient Descent Error",
+      "summary": "Uses $\theta_{t+1} = \\theta_t - \eta \nabla L + \frac{1}{2}\beta$.\n### Troubleshooting & Fix Suggestions\n- Reduce learning rate $\eta$.",
+      "visual_explanation": null,
+      "ocr_text": null,
+      "key_concepts": ["Optimization"],
+      "suggested_notebook": "Research"
+    }`;
+
+    const parsed = parseAIAnalysisResponse(raw);
+    expect(parsed.summary).toContain('### Troubleshooting & Fix Suggestions');
+    expect(parsed.summary).toContain('\\theta_{t+1}');
+    expect(parsed.summary).toContain('\\theta_t');
+    expect(parsed.summary).toContain('\\nabla L');
+    expect(parsed.summary).toContain('\\frac{1}{2}');
+    expect(parsed.summary).toContain('\\beta');
+  });
 });
 
 describe('AIOrchestrator hybrid routing', () => {
@@ -66,9 +85,10 @@ describe('AIOrchestrator hybrid routing', () => {
       {
         cloudApiKey: 'test-key',
         ollamaBaseUrl: 'http://localhost:11434',
-        ollamaVisionModel: 'qwen2.5vl:7b',
-        ollamaTextModel: 'llama3.2:latest',
-        ollamaEmbedModel: 'nomic-embed-text',
+        ollamaVisionModel: 'qwen2.5vl:3b',
+        ollamaTextModel: 'qwen2.5vl:3b',
+        ollamaEmbedModel: 'all-minilm',
+        enableOfflineLocalAI: true,
       },
       { fetchFn: mockFetch as typeof fetch }
     );
@@ -88,7 +108,7 @@ describe('AIOrchestrator hybrid routing', () => {
     expect(result.embedding).toHaveLength(768);
   });
 
-  it('falls back to Local Ollama Vision LLM when offline', async () => {
+  it('uses Power-User Local Ollama Vision LLM when enableOfflineLocalAI is enabled and offline', async () => {
     const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith('/api/tags')) {
@@ -135,9 +155,10 @@ describe('AIOrchestrator hybrid routing', () => {
       {
         cloudApiKey: 'test-key',
         ollamaBaseUrl: 'http://localhost:11434',
-        ollamaVisionModel: 'qwen2.5vl:7b',
-        ollamaTextModel: 'llama3.2:latest',
-        ollamaEmbedModel: 'nomic-embed-text',
+        ollamaVisionModel: 'qwen2.5vl:3b',
+        ollamaTextModel: 'qwen2.5vl:3b',
+        ollamaEmbedModel: 'all-minilm',
+        enableOfflineLocalAI: true,
       },
       { fetchFn: mockFetch as typeof fetch }
     );
@@ -155,18 +176,19 @@ describe('AIOrchestrator hybrid routing', () => {
     expect(result.localEmbedding).toEqual([0.12, 0.34, 0.56]);
   });
 
-  it('uses Tesseract OCR safety net and flags needsVisualAnalysis when offline without Ollama', async () => {
+  it('queues offline screenshots for auto-upgrade by default without calling Ollama', async () => {
     const mockFetch = vi.fn(async () => {
-      throw new Error('ECONNREFUSED');
+      throw new Error('Should not probe Ollama when enableOfflineLocalAI is false');
     });
     const mockOcr = vi.fn(async () => 'Postgres pgvector HNSW index benchmark');
 
     const orchestrator = new AIOrchestrator(
       {
         ollamaBaseUrl: 'http://localhost:11434',
-        ollamaVisionModel: 'qwen2.5vl:7b',
-        ollamaTextModel: 'llama3.2:latest',
-        ollamaEmbedModel: 'nomic-embed-text',
+        ollamaVisionModel: 'qwen2.5vl:3b',
+        ollamaTextModel: 'qwen2.5vl:3b',
+        ollamaEmbedModel: 'all-minilm',
+        enableOfflineLocalAI: false,
       },
       { fetchFn: mockFetch as typeof fetch, ocrRunner: mockOcr }
     );
@@ -179,6 +201,7 @@ describe('AIOrchestrator hybrid routing', () => {
       isOnline: false,
     });
 
+    expect(mockFetch).not.toHaveBeenCalled();
     expect(result.providerUsed).toBe('fallback');
     expect(result.needsVisualAnalysis).toBe(true);
     expect(result.analysis.ocr_text).toBe('Postgres pgvector HNSW index benchmark');

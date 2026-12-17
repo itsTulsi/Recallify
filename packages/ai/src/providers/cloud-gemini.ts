@@ -14,6 +14,11 @@ export interface AnalyzePayload extends AnalysisPromptInput {
 }
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+const FALLBACK_GEMINI_MODELS = [
+  'gemini-3-flash-preview',
+  'gemini-3.1-flash-lite',
+  'gemini-flash-latest',
+];
 
 export class CloudGeminiProvider {
   private readonly apiKey: string;
@@ -23,30 +28,18 @@ export class CloudGeminiProvider {
 
   constructor(options: CloudGeminiOptions) {
     this.apiKey = options.apiKey;
-    this.model = options.model || 'gemini-2.5-flash';
-    this.embeddingModel = options.embeddingModel || 'text-embedding-004';
+    this.model = options.model || 'gemini-3-flash-preview';
+    this.embeddingModel = options.embeddingModel || 'gemini-embedding-001';
     this.fetchFn = options.fetchFn ?? fetch;
   }
 
-  async analyze(payload: AnalyzePayload): Promise<AIAnalysisResult> {
-    const prompt = buildAnalysisPrompt(payload);
-    const parts: Array<Record<string, unknown>> = [{ text: prompt }];
-
-    if (payload.imageBase64) {
-      const cleanBase64 = payload.imageBase64.replace(/^data:image\/[a-zA-Z+]+;base64,/, '');
-      parts.push({
-        inlineData: {
-          mimeType: payload.imageMimeType || 'image/png',
-          data: cleanBase64,
-        },
-      });
-    }
-
+  private async analyzeWithModel(model: string, parts: Array<Record<string, unknown>>): Promise<AIAnalysisResult> {
     const res = await this.fetchFn(
-      `${GEMINI_API_BASE}/models/${encodeURIComponent(this.model)}:generateContent?key=${encodeURIComponent(this.apiKey)}`,
+      `${GEMINI_API_BASE}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(this.apiKey)}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(22000),
         body: JSON.stringify({
           contents: [{ role: 'user', parts }],
           generationConfig: {
@@ -59,7 +52,7 @@ export class CloudGeminiProvider {
 
     if (!res.ok) {
       const errText = await res.text().catch(() => res.statusText);
-      throw new Error(`Gemini analyze failed (${res.status}): ${errText}`);
+      throw new Error(`Gemini (${model}) failed (${res.status}): ${errText}`);
     }
 
     const json = (await res.json()) as {
@@ -67,10 +60,38 @@ export class CloudGeminiProvider {
     };
     const text = json.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!text) {
-      throw new Error('Gemini returned empty response.');
+      throw new Error(`Gemini (${model}) returned empty response.`);
     }
 
     return parseAIAnalysisResponse(text);
+  }
+
+  async analyze(payload: AnalyzePayload): Promise<AIAnalysisResult> {
+    const prompt = buildAnalysisPrompt(payload);
+    const parts: Array<Record<string, unknown>> = [{ text: prompt }];
+
+    if (payload.imageBase64) {
+      const cleanBase64 = payload.imageBase64.replace(/^data:[^;]+;base64,/, '');
+      parts.push({
+        inlineData: {
+          mimeType: payload.imageMimeType || 'image/png',
+          data: cleanBase64,
+        },
+      });
+    }
+
+    const candidates = Array.from(new Set([this.model, ...FALLBACK_GEMINI_MODELS]));
+    let lastError: unknown;
+
+    for (const model of candidates) {
+      try {
+        return await this.analyzeWithModel(model, parts);
+      } catch (err) {
+        lastError = err;
+      }
+    }
+
+    throw lastError instanceof Error ? lastError : new Error('All Gemini models failed.');
   }
 
   async embed(text: string, dimensions = 768): Promise<number[]> {
@@ -82,6 +103,7 @@ export class CloudGeminiProvider {
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(15000),
         body: JSON.stringify({
           model: `models/${this.embeddingModel}`,
           content: { parts: [{ text: cleanText }] },

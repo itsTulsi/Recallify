@@ -126,57 +126,72 @@ export class AIOrchestrator {
           localEmbedding: null,
           chunks,
         };
-      } catch {
-        // Fall through to local offline LLM
+      } catch (err) {
+        console.warn('[Recallify AI] Cloud Gemini failed, falling back:', err);
       }
     }
 
-    // 2. Offline Local Ollama LLM Path
-    const ollamaHealth = await this.local.checkHealth();
-    const canHandleImageLocally = !hasImage || ollamaHealth.hasVision;
-    if (ollamaHealth.reachable && ollamaHealth.hasText && canHandleImageLocally) {
-      try {
-        const visionOverride = ollamaHealth.models.find((m) =>
-          /vision|vl|llava|minicpm-v|moondream/i.test(m)
-        );
-        const analysis = await this.local.analyze(
-          {
-            type: input.type,
-            titleHint: input.titleHint,
-            textContent: input.textContent,
-            sourceUrl: input.sourceUrl,
-            hasImage,
-            imageBase64: input.imageBase64,
-            imageMimeType: input.imageMimeType,
-            existingNotebooks: input.existingNotebooks,
-          },
-          { vision: visionOverride }
-        );
+    // 2. Power-User Offline Local Ollama LLM Path (opt-in via enableOfflineLocalAI or preferOffline)
+    const allowLocalOllama = Boolean(
+      this.settings.enableOfflineLocalAI || this.settings.preferOffline
+    );
+    if (allowLocalOllama) {
+      const ollamaHealth = await this.local.checkHealth();
+      const canHandleImageLocally = !hasImage || ollamaHealth.hasVision;
+      if (ollamaHealth.reachable && ollamaHealth.hasText && canHandleImageLocally) {
+        try {
+          const visionOverride = ollamaHealth.models.find((m) =>
+            /vision|vl|llava|minicpm-v|moondream/i.test(m)
+          );
+          // Allow a single multimodal model (e.g. qwen2.5vl:3b) to handle text captures too
+          const textOverride =
+            ollamaHealth.models.find(
+              (m) =>
+                m === this.settings.ollamaTextModel ||
+                m.startsWith(this.settings.ollamaTextModel.split(':')[0] ?? '')
+            ) ||
+            visionOverride ||
+            ollamaHealth.models.find((m) => !/embed|nomic|minilm|mxbai|bge/i.test(m));
 
-        const searchable = buildSearchableCaptureText({
-          title: analysis.title,
-          summary: analysis.summary,
-          visual_explanation: analysis.visual_explanation,
-          extracted_text: analysis.ocr_text ?? input.textContent ?? null,
-          raw_content: input.textContent ?? null,
-          key_concepts: analysis.key_concepts,
-          source_url: input.sourceUrl ?? null,
-        });
+          const analysis = await this.local.analyze(
+            {
+              type: input.type,
+              titleHint: input.titleHint,
+              textContent: input.textContent,
+              sourceUrl: input.sourceUrl,
+              hasImage,
+              imageBase64: input.imageBase64,
+              imageMimeType: input.imageMimeType,
+              existingNotebooks: input.existingNotebooks,
+            },
+            { vision: visionOverride, text: textOverride }
+          );
 
-        const localEmbedding = ollamaHealth.hasEmbed
-          ? await this.local.embed(searchable).catch(() => null)
-          : null;
+          const searchable = buildSearchableCaptureText({
+            title: analysis.title,
+            summary: analysis.summary,
+            visual_explanation: analysis.visual_explanation,
+            extracted_text: analysis.ocr_text ?? input.textContent ?? null,
+            raw_content: input.textContent ?? null,
+            key_concepts: analysis.key_concepts,
+            source_url: input.sourceUrl ?? null,
+          });
 
-        return {
-          analysis,
-          providerUsed: 'local',
-          needsVisualAnalysis: false,
-          embedding: null,
-          localEmbedding,
-          chunks: [],
-        };
-      } catch {
-        // Fall through to degraded heuristic + Tesseract fallback
+          const localEmbedding = ollamaHealth.hasEmbed
+            ? await this.local.embed(searchable).catch(() => null)
+            : null;
+
+          return {
+            analysis,
+            providerUsed: 'local',
+            needsVisualAnalysis: false,
+            embedding: null,
+            localEmbedding,
+            chunks: [],
+          };
+        } catch (err) {
+          console.warn('[Recallify AI] Local Ollama failed, falling back:', err);
+        }
       }
     }
 
@@ -214,13 +229,15 @@ export class AIOrchestrator {
       }
     }
 
-    const ollamaHealth = await this.local.checkHealth();
-    if (ollamaHealth.reachable && ollamaHealth.hasEmbed) {
-      try {
-        const localEmbedding = await this.local.embed(query);
-        return { cloudEmbedding: null, localEmbedding };
-      } catch {
-        // Ignore
+    if (this.settings.enableOfflineLocalAI || this.settings.preferOffline) {
+      const ollamaHealth = await this.local.checkHealth();
+      if (ollamaHealth.reachable && ollamaHealth.hasEmbed) {
+        try {
+          const localEmbedding = await this.local.embed(query);
+          return { cloudEmbedding: null, localEmbedding };
+        } catch {
+          // Ignore
+        }
       }
     }
 

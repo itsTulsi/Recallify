@@ -11,23 +11,33 @@ const STOP_WORDS = new Set([
 export type OcrRunner = (imageBase64: string) => Promise<string>;
 
 /**
- * Runs Tesseract.js OCR in-browser or Node when no Vision LLM is reachable.
+ * Runs Tesseract.js OCR in-browser or Node when no Vision LLM is reachable,
+ * bounded by a strict timeout so a missing/crashed worker never hangs the request.
  */
-export async function runTesseractOCR(imageBase64: string): Promise<string> {
+export async function runTesseractOCR(imageBase64: string, timeoutMs = 12000): Promise<string> {
   const dataUri = imageBase64.startsWith('data:')
     ? imageBase64
     : `data:image/png;base64,${imageBase64}`;
 
   const { createWorker } = await import('tesseract.js');
-  const worker = await createWorker('eng');
-  try {
-    const {
-      data: { text },
-    } = await worker.recognize(dataUri);
-    return text.trim();
-  } finally {
-    await worker.terminate();
-  }
+
+  const work = (async () => {
+    const worker = await createWorker('eng');
+    try {
+      const {
+        data: { text },
+      } = await worker.recognize(dataUri);
+      return text.trim();
+    } finally {
+      await worker.terminate().catch(() => undefined);
+    }
+  })();
+
+  const timeout = new Promise<string>((_, reject) =>
+    setTimeout(() => reject(new Error('Tesseract OCR timed out')), timeoutMs)
+  );
+
+  return Promise.race([work, timeout]);
 }
 
 export function extractTopKeywords(text: string, limit = 6): string[] {

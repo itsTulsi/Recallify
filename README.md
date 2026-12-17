@@ -4,12 +4,12 @@ Recallify captures screenshots, highlights, webpages, and quick notes, studies t
 
 ## Architecture
 
-- **`apps/web`**: Next.js App Router dashboard + API routes + IndexedDB (`Dexie`) offline store & sync engine
+- **`apps/web`**: Next.js App Router light-mode 4-pane workspace + REST API + IndexedDB (`Dexie`) offline store & sync engine
 - **`apps/extension`**: Chrome Manifest V3 extension (highlights, `@mozilla/readability` webpage clipper, visible/region screenshot capture, quick notes)
 - **`packages/ai`**: Hybrid `AIOrchestrator` (`CloudGeminiProvider` online -> `LocalOllamaProvider` offline -> `tesseract.js` safety net)
-- **`packages/db`**: Typed Supabase client, notebook auto-categorization, Storage uploads, and `pgvector` hybrid search
+- **`packages/db`**: PostgreSQL (`pg`) repository, `pgvector` hybrid search, JWT/scrypt auth, and local disk screenshot storage
 - **`packages/shared`**: Domain types, Zod validation schemas, text chunking, and cosine similarity helpers
-- **`supabase/migrations/0001_initial_schema.sql`**: PostgreSQL + `pgvector` schema, RLS policies, Storage bucket, and `match_captures` hybrid search RPC
+- **`docker-compose.yml` & `db/migrations/0001_initial_schema.sql`**: Dockerized PostgreSQL 16 + `pgvector` schema and `match_captures` hybrid search function
 
 ## Quick Start
 
@@ -18,25 +18,29 @@ Recallify captures screenshots, highlights, webpages, and quick notes, studies t
    npm install
    ```
 
-2. **Configure environment (optional for Local-First mode, required for Cloud AI & Supabase Sync):**
-   Copy `.env.example` to `apps/web/.env.local` and fill in:
-   - `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`
-   - `GEMINI_API_KEY`
-   Run `supabase/migrations/0001_initial_schema.sql` in your Supabase SQL Editor.
+2. **Start PostgreSQL + `pgvector` via Docker Compose:**
+   ```bash
+   docker compose up -d
+   ```
+   Postgres initializes automatically from `db/migrations/0001_initial_schema.sql`.
 
-3. **Optional Offline Local LLM Setup (Ollama):**
+3. **Configure environment:**
+   Copy `.env.example` to `apps/web/.env.local` and set `DATABASE_URL`, `AUTH_JWT_SECRET`, and `GEMINI_API_KEY`.
+   *(If `DATABASE_URL` is omitted, Recallify runs in Local-First IndexedDB Workspace Mode.)*
+
+4. **Optional Offline Local LLM Setup (Ollama):**
    ```bash
    ollama pull qwen2.5vl:7b
    ollama pull llama3.2:latest
    ollama pull nomic-embed-text
    ```
 
-4. **Run the Web App:**
+5. **Run the Web App:**
    ```bash
    npm run dev
    ```
 
-5. **Build & Load the Chrome Extension:**
+6. **Build & Load the Chrome Extension:**
    ```bash
    npm run build --workspace=apps/extension
    ```

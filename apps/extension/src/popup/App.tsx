@@ -8,20 +8,34 @@ export function App() {
   const [appUrl, setAppUrl] = useState('http://localhost:3000');
   const [accessToken, setAccessToken] = useState('');
   const [queueCount, setQueueCount] = useState(0);
+  const [readyCount, setReadyCount] = useState(0);
+
+  function refreshStatus() {
+    chrome.runtime.sendMessage({ action: 'GET_STATUS' }, (resp) => {
+      if (resp) {
+        setQueueCount(resp.queueLength ?? 0);
+        setReadyCount(resp.readyLength ?? 0);
+      }
+    });
+  }
 
   useEffect(() => {
-    chrome.storage.local.get(['recallify_config', 'recallify_queue'], (res) => {
+    chrome.storage.local.get(['recallify_config'], (res) => {
       const cfg = res.recallify_config as { appUrl?: string; accessToken?: string } | undefined;
       if (cfg?.appUrl) setAppUrl(cfg.appUrl);
       if (cfg?.accessToken) setAccessToken(cfg.accessToken);
-      const q = (res.recallify_queue as unknown[] | undefined) ?? [];
-      setQueueCount(q.length);
     });
+    refreshStatus();
+    const timer = setInterval(refreshStatus, 1200);
+    return () => clearInterval(timer);
   }, []);
 
   async function saveSettings() {
     await chrome.storage.local.set({
-      recallify_config: { appUrl: appUrl.trim() || 'http://localhost:3000', accessToken: accessToken.trim() },
+      recallify_config: {
+        appUrl: appUrl.trim() || 'http://localhost:3000',
+        accessToken: accessToken.trim(),
+      },
     });
     setShowSettings(false);
     setStatus('Settings saved.');
@@ -49,8 +63,8 @@ export function App() {
         (resp) => {
           setBusy(false);
           setNote('');
-          setStatus(resp?.status === 'synced' ? 'Saved & analyzed!' : 'Queued for Recallify dashboard.');
-          if (resp?.status === 'queued') setQueueCount((c) => c + 1);
+          setStatus(`Queued (#${resp?.queueLength ?? 1}) — processing in background!`);
+          refreshStatus();
         }
       );
     });
@@ -76,7 +90,8 @@ export function App() {
           },
           (resp) => {
             setBusy(false);
-            setStatus(resp?.status === 'synced' ? 'Webpage clipped & analyzed!' : 'Webpage queued.');
+            setStatus(`Webpage queued (#${resp?.queueLength ?? 1}) — analyzing in background.`);
+            refreshStatus();
           }
         );
       });
@@ -108,7 +123,8 @@ export function App() {
           },
           (resp) => {
             setBusy(false);
-            setStatus(resp?.status === 'synced' ? 'Highlight saved!' : 'Highlight queued.');
+            setStatus(`Highlight queued (#${resp?.queueLength ?? 1}).`);
+            refreshStatus();
           }
         );
       });
@@ -124,13 +140,12 @@ export function App() {
         setBusy(false);
         if (resp?.cancelled) {
           setStatus('Region capture cancelled.');
+        } else if (resp?.status === 'duplicate') {
+          setStatus('Exact duplicate screenshot ignored.');
         } else {
-          setStatus(
-            resp?.status === 'synced'
-              ? 'Screenshot studied & saved!'
-              : 'Screenshot queued for AI study.'
-          );
+          setStatus(`Screenshot queued (#${resp?.queueLength ?? 1}) — AI processing one by one.`);
         }
+        refreshStatus();
       }
     );
   }
@@ -141,7 +156,11 @@ export function App() {
         <div>
           <div style={{ fontWeight: 700, fontSize: 15 }}>Recallify</div>
           <div style={{ fontSize: 11, color: '#94a3b8' }}>
-            Personal Digital Memory {queueCount > 0 ? `· ${queueCount} queued` : ''}
+            {queueCount > 0
+              ? `Processing ${queueCount} in queue...`
+              : readyCount > 0
+                ? `${readyCount} analyzed · open dashboard`
+                : 'Shortcut: Alt+Shift+S (Screenshot)'}
           </div>
         </div>
         <button
@@ -163,18 +182,18 @@ export function App() {
             />
           </label>
           <label style={{ fontSize: 11, color: '#94a3b8' }}>
-            Supabase Access Token (optional for cloud sync)
+            Recallify Access Token (optional for DB sync)
             <input
               type="password"
               value={accessToken}
               onChange={(e) => setAccessToken(e.target.value)}
-              placeholder="Leave blank to queue locally"
+              placeholder="Leave blank for Local Workspace"
               style={{ width: '100%', boxSizing: 'border-box', marginTop: 4, padding: 8, borderRadius: 8, border: '1px solid #334155', background: '#0f172a', color: '#fff', fontSize: 12 }}
             />
           </label>
           <button
             onClick={saveSettings}
-            style={{ background: '#4f46e5', color: '#fff', border: 'none', borderRadius: 8, padding: 9, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+            style={{ background: '#1a66ff', color: '#fff', border: 'none', borderRadius: 8, padding: 9, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
           >
             Save Connection
           </button>
@@ -199,14 +218,14 @@ export function App() {
             <button
               type="submit"
               disabled={busy || !note.trim()}
-              style={{ background: '#4f46e5', color: '#fff', border: 'none', borderRadius: 10, padding: '9px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer', opacity: busy || !note.trim() ? 0.6 : 1 }}
+              style={{ background: '#1a66ff', color: '#fff', border: 'none', borderRadius: 10, padding: '9px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer', opacity: busy || !note.trim() ? 0.6 : 1 }}
             >
-              {busy ? 'Capturing...' : 'Save Quick Note'}
+              {busy ? 'Queueing...' : 'Save Quick Note'}
             </button>
           </form>
 
           {status && (
-            <div style={{ marginTop: 10, padding: '7px 10px', borderRadius: 8, background: '#1e1b4b', color: '#c7d2fe', fontSize: 11 }}>
+            <div style={{ marginTop: 10, padding: '7px 10px', borderRadius: 8, background: '#1e293b', color: '#e2e8f0', fontSize: 11 }}>
               {status}
             </div>
           )}
@@ -216,7 +235,7 @@ export function App() {
               href={appUrl}
               target="_blank"
               rel="noreferrer"
-              style={{ fontSize: 11, color: '#818cf8', textDecoration: 'none' }}
+              style={{ fontSize: 11, color: '#60a5fa', textDecoration: 'none' }}
             >
               Open Recallify Dashboard →
             </a>

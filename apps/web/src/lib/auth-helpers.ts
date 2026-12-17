@@ -1,27 +1,65 @@
-import { createAuthedSupabaseClient, isSupabaseConfigured } from '@recallify/db';
-import type { SupabaseClient } from '@supabase/supabase-js';
+import { isDatabaseConfigured, verifyAuthToken } from '@recallify/db';
+import type { NextResponse } from 'next/server';
+
+export const SESSION_COOKIE_NAME = 'recallify_session';
 
 export interface AuthContext {
-  supabase: SupabaseClient;
   userId: string;
+  email: string;
+  token: string;
+}
+
+function extractCookieValue(cookieHeader: string | null, name: string): string | null {
+  if (!cookieHeader) return null;
+  const parts = cookieHeader.split(';');
+  for (const part of parts) {
+    const [k, ...rest] = part.trim().split('=');
+    if (k === name) {
+      return decodeURIComponent(rest.join('='));
+    }
+  }
+  return null;
 }
 
 /**
- * Validates the Authorization Bearer token from a Next.js API route request
- * and returns a scoped Supabase client + userId, or null if unauthenticated/unconfigured.
+ * Extracts and verifies the JWT from either the Authorization Bearer header
+ * (used by the Chrome Extension) or the HTTP-only session cookie (used by the Web App).
  */
 export async function getAuthContext(request: Request): Promise<AuthContext | null> {
-  if (!isSupabaseConfigured()) return null;
+  if (!isDatabaseConfigured()) return null;
 
   const authHeader = request.headers.get('authorization') || request.headers.get('Authorization');
-  if (!authHeader?.startsWith('Bearer ')) return null;
+  let token: string | null = null;
 
-  const token = authHeader.slice('Bearer '.length).trim();
+  if (authHeader?.startsWith('Bearer ')) {
+    token = authHeader.slice('Bearer '.length).trim();
+  } else {
+    token = extractCookieValue(request.headers.get('cookie'), SESSION_COOKIE_NAME);
+  }
+
   if (!token) return null;
 
-  const supabase = createAuthedSupabaseClient(token);
-  const { data, error } = await supabase.auth.getUser(token);
-  if (error || !data.user) return null;
+  const payload = await verifyAuthToken(token);
+  if (!payload) return null;
 
-  return { supabase, userId: data.user.id };
+  return { userId: payload.userId, email: payload.email, token };
+}
+
+export function attachSessionCookie(response: NextResponse, token: string): void {
+  response.cookies.set(SESSION_COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 60 * 60 * 24 * 30,
+    secure: process.env.NODE_ENV === 'production',
+  });
+}
+
+export function clearSessionCookie(response: NextResponse): void {
+  response.cookies.set(SESSION_COOKIE_NAME, '', {
+    httpOnly: true,
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 0,
+  });
 }

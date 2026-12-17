@@ -1,6 +1,7 @@
+import { ipv4Fetch } from '@/lib/node-dns';
 import { NextResponse } from 'next/server';
 import { AIOrchestrator } from '@recallify/ai';
-import { getScreenshotSignedUrl, hybridSearchCaptures } from '@recallify/db';
+import { hybridSearchCaptures } from '@recallify/db';
 import { SearchQuerySchema, type AIRuntimeSettings } from '@recallify/shared';
 import { getAuthContext } from '@/lib/auth-helpers';
 import { getServerAISettings } from '@/lib/settings';
@@ -18,10 +19,10 @@ export async function POST(request: Request) {
       body.ai_settings as Partial<AIRuntimeSettings> | undefined
     );
 
-    const orchestrator = new AIOrchestrator(aiSettings);
+    const orchestrator = new AIOrchestrator(aiSettings, { fetchFn: ipv4Fetch });
     const { cloudEmbedding } = await orchestrator.embedQuery(parsed.query, true);
 
-    const results = await hybridSearchCaptures(auth.supabase, {
+    const results = await hybridSearchCaptures(auth.userId, {
       queryText: parsed.query,
       queryEmbedding: cloudEmbedding,
       filters: {
@@ -34,19 +35,7 @@ export async function POST(request: Request) {
       },
     });
 
-    const enriched = await Promise.all(
-      results.map(async (r) => ({
-        ...r,
-        capture: {
-          ...r.capture,
-          screenshot_url: r.capture.screenshot_path
-            ? await getScreenshotSignedUrl(auth.supabase, r.capture.screenshot_path)
-            : null,
-        },
-      }))
-    );
-
-    return NextResponse.json({ results: enriched });
+    return NextResponse.json({ results });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Search failed';
     return NextResponse.json({ error: message }, { status: 400 });

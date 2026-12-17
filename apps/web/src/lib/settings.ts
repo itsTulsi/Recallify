@@ -4,12 +4,14 @@ const STORAGE_KEY = 'recallify_ai_settings_v1';
 
 export const DEFAULT_AI_SETTINGS: AIRuntimeSettings = {
   cloudApiKey: '',
-  cloudModel: 'gemini-2.5-flash',
-  cloudEmbeddingModel: 'text-embedding-004',
+  cloudModel: 'gemini-3-flash-preview',
+  cloudEmbeddingModel: 'gemini-embedding-001',
   ollamaBaseUrl: process.env.NEXT_PUBLIC_OLLAMA_BASE_URL || 'http://localhost:11434',
-  ollamaVisionModel: process.env.NEXT_PUBLIC_OLLAMA_VISION_MODEL || 'qwen2.5vl:7b',
-  ollamaTextModel: process.env.NEXT_PUBLIC_OLLAMA_TEXT_MODEL || 'llama3.2:latest',
-  ollamaEmbedModel: process.env.NEXT_PUBLIC_OLLAMA_EMBED_MODEL || 'nomic-embed-text',
+  ollamaVisionModel: process.env.NEXT_PUBLIC_OLLAMA_VISION_MODEL || 'qwen2.5vl:3b',
+  ollamaTextModel: process.env.NEXT_PUBLIC_OLLAMA_TEXT_MODEL || 'qwen2.5vl:3b',
+  ollamaEmbedModel: process.env.NEXT_PUBLIC_OLLAMA_EMBED_MODEL || 'all-minilm',
+  enableOfflineLocalAI: false,
+  autoUpgradeOnReconnect: true,
   preferOffline: false,
 };
 
@@ -35,17 +37,19 @@ export function saveClientAISettings(settings: Partial<AIRuntimeSettings>): AIRu
 export function getServerAISettings(clientOverrides?: Partial<AIRuntimeSettings>): AIRuntimeSettings {
   return {
     cloudApiKey: clientOverrides?.cloudApiKey || process.env.GEMINI_API_KEY || '',
-    cloudModel: clientOverrides?.cloudModel || process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+    cloudModel: clientOverrides?.cloudModel || process.env.GEMINI_MODEL || 'gemini-3-flash-preview',
     cloudEmbeddingModel:
-      clientOverrides?.cloudEmbeddingModel || process.env.GEMINI_EMBEDDING_MODEL || 'text-embedding-004',
+      clientOverrides?.cloudEmbeddingModel || process.env.GEMINI_EMBEDDING_MODEL || 'gemini-embedding-001',
     ollamaBaseUrl:
       clientOverrides?.ollamaBaseUrl || process.env.NEXT_PUBLIC_OLLAMA_BASE_URL || 'http://localhost:11434',
     ollamaVisionModel:
-      clientOverrides?.ollamaVisionModel || process.env.NEXT_PUBLIC_OLLAMA_VISION_MODEL || 'qwen2.5vl:7b',
+      clientOverrides?.ollamaVisionModel || process.env.NEXT_PUBLIC_OLLAMA_VISION_MODEL || 'qwen2.5vl:3b',
     ollamaTextModel:
-      clientOverrides?.ollamaTextModel || process.env.NEXT_PUBLIC_OLLAMA_TEXT_MODEL || 'llama3.2:latest',
+      clientOverrides?.ollamaTextModel || process.env.NEXT_PUBLIC_OLLAMA_TEXT_MODEL || 'qwen2.5vl:3b',
     ollamaEmbedModel:
-      clientOverrides?.ollamaEmbedModel || process.env.NEXT_PUBLIC_OLLAMA_EMBED_MODEL || 'nomic-embed-text',
+      clientOverrides?.ollamaEmbedModel || process.env.NEXT_PUBLIC_OLLAMA_EMBED_MODEL || 'all-minilm',
+    enableOfflineLocalAI: clientOverrides?.enableOfflineLocalAI ?? false,
+    autoUpgradeOnReconnect: clientOverrides?.autoUpgradeOnReconnect ?? true,
     preferOffline: clientOverrides?.preferOffline ?? false,
   };
 }

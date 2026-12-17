@@ -2,6 +2,8 @@ import { AIOrchestrator } from '@recallify/ai';
 import {
   buildSearchableCaptureText,
   extractDomain,
+  type AIAnalysisResult,
+  type AIProviderType,
   type Capture,
   type CaptureType,
   type Notebook,
@@ -19,6 +21,7 @@ import { loadClientAISettings } from './settings';
 import { syncPendingCaptures } from './sync-engine';
 
 export interface CreateCapturePayload {
+  id?: string;
   type: CaptureType;
   title?: string;
   raw_content?: string | null;
@@ -27,6 +30,43 @@ export interface CreateCapturePayload {
   notebook_id?: string | null;
   image_base64?: string | null;
   image_mime_type?: string | null;
+  image_hash?: string | null;
+  captured_at?: string;
+}
+
+export interface PreAnalyzedExtensionCapture extends CreateCapturePayload {
+  analysis: AIAnalysisResult;
+  providerUsed: AIProviderType;
+  needsVisualAnalysis: boolean;
+}
+
+async function computeImageSha256(imageBase64: string): Promise<string | null> {
+  if (typeof crypto === 'undefined' || !crypto.subtle) return null;
+  const clean = imageBase64.replace(/^data:[^;]+;base64,/, '');
+  const bytes = new TextEncoder().encode(clean);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function findExistingDuplicateScreenshot(
+  imageHash: string | null,
+  rawImage: string | null | undefined
+): Promise<LocalCapture | null> {
+  if (!imageHash && !rawImage) return null;
+  if (imageHash) {
+    const byHash = await localDb.captures.where('image_hash').equals(imageHash).first();
+    if (byHash) return byHash;
+  }
+  if (rawImage) {
+    const all = await localDb.captures.where('type').equals('screenshot').toArray();
+    const match = all.find(
+      (c) => c.image_data_url === rawImage || c.screenshot_url === rawImage
+    );
+    if (match) return match;
+  }
+  return null;
 }
 
 export async function loadWorkspaceData(accessToken: string | null): Promise<{
@@ -82,6 +122,17 @@ export async function createCaptureWithAI(
   const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
   const aiSettings = loadClientAISettings();
 
+  const imageHash =
+    payload.image_hash ??
+    (payload.image_base64 ? await computeImageSha256(payload.image_base64) : null);
+
+  if (payload.image_base64) {
+    const duplicate = await findExistingDuplicateScreenshot(imageHash, payload.image_base64);
+    if (duplicate) {
+      return duplicate;
+    }
+  }
+
   if (accessToken && isOnline) {
     try {
       const res = await fetch('/api/captures', {
@@ -102,6 +153,7 @@ export async function createCaptureWithAI(
           ...capture,
           sync_status: 'synced',
           image_data_url: payload.image_base64 ?? null,
+          image_hash: imageHash,
         };
         await localDb.captures.put(localRecord);
         return localRecord;
@@ -164,8 +216,13 @@ export async function createCaptureWithAI(
   }
 
   const now = new Date().toISOString();
+  const needsUpgrade =
+    aiResult.needsVisualAnalysis ||
+    aiResult.providerUsed === 'fallback' ||
+    aiResult.providerUsed === 'none';
+
   const localCapture: LocalCapture = {
-    id: crypto.randomUUID(),
+    id: payload.id ?? crypto.randomUUID(),
     user_id: 'local-user',
     notebook_id: assignedNotebook.id,
     notebook: assignedNotebook,
@@ -181,18 +238,95 @@ export async function createCaptureWithAI(
     screenshot_path: null,
     screenshot_url: payload.image_base64 ?? null,
     image_data_url: payload.image_base64 ?? null,
-    captured_at: now,
+    image_hash: imageHash,
+    captured_at: payload.captured_at ?? now,
     ai_provider: aiResult.providerUsed,
     needs_visual_analysis: aiResult.needsVisualAnalysis,
     processing_status: 'completed',
     local_embedding: aiResult.localEmbedding,
-    sync_status: aiResult.needsVisualAnalysis ? 'needs_upgrade' : 'local_processed',
+    sync_status: needsUpgrade ? 'needs_upgrade' : 'local_processed',
     created_at: now,
     updated_at: now,
   };
 
   await localDb.captures.put(localCapture);
   return localCapture;
+}
+
+/**
+ * Ingests pre-analyzed captures and any still-queued captures from the Chrome extension
+ * sequentially, deduplicating exact screenshot matches.
+ */
+export async function ingestExtensionCaptures(
+  payload: {
+    ready?: PreAnalyzedExtensionCapture[];
+    items?: CreateCapturePayload[];
+  },
+  accessToken: string | null
+): Promise<number> {
+  let ingested = 0;
+  await ensureLocalStarterNotebooks();
+
+  for (const item of payload.ready ?? []) {
+    const existingById = item.id ? await localDb.captures.get(item.id) : null;
+    if (existingById) continue;
+
+    const imageHash =
+      item.image_hash ??
+      (item.image_base64 ? await computeImageSha256(item.image_base64) : null);
+
+    if (item.image_base64) {
+      const dup = await findExistingDuplicateScreenshot(imageHash, item.image_base64);
+      if (dup) continue;
+    }
+
+    const assignedNotebook = await resolveOrCreateLocalNotebook(
+      item.analysis.suggested_notebook
+    );
+    const now = item.captured_at ?? new Date().toISOString();
+    const needsUpgrade =
+      item.needsVisualAnalysis ||
+      item.providerUsed === 'fallback' ||
+      item.providerUsed === 'none';
+
+    const record: LocalCapture = {
+      id: item.id ?? crypto.randomUUID(),
+      user_id: 'local-user',
+      notebook_id: assignedNotebook.id,
+      notebook: assignedNotebook,
+      type: item.type,
+      title: item.analysis.title || item.title?.trim() || 'Captured Memory',
+      raw_content: item.raw_content ?? null,
+      extracted_text: item.analysis.ocr_text ?? item.extracted_text ?? null,
+      visual_explanation: item.analysis.visual_explanation,
+      summary: item.analysis.summary,
+      key_concepts: item.analysis.key_concepts,
+      source_url: item.source_url ?? null,
+      source_domain: extractDomain(item.source_url),
+      screenshot_path: null,
+      screenshot_url: item.image_base64 ?? null,
+      image_data_url: item.image_base64 ?? null,
+      image_hash: imageHash,
+      captured_at: now,
+      ai_provider: item.providerUsed,
+      needs_visual_analysis: item.needsVisualAnalysis,
+      processing_status: 'completed',
+      sync_status: needsUpgrade ? 'needs_upgrade' : 'local_processed',
+      created_at: now,
+      updated_at: now,
+    };
+
+    await localDb.captures.put(record);
+    ingested += 1;
+  }
+
+  // Process any unanalyzed items sequentially one-by-one
+  for (const rawItem of payload.items ?? []) {
+    await createCaptureWithAI(rawItem, accessToken);
+    ingested += 1;
+  }
+
+  return ingested;
 }
 
 export async function updateCaptureRecord(
@@ -236,8 +370,8 @@ export async function reanalyzeScreenshotCapture(
   capture: LocalCapture,
   accessToken: string | null
 ): Promise<LocalCapture> {
-  const imageBase64 = capture.image_data_url || capture.screenshot_url;
-  if (!imageBase64) return capture;
+  const imageBase64 = capture.image_data_url || capture.screenshot_url || null;
+  if (!imageBase64 && !capture.raw_content && !capture.extracted_text) return capture;
 
   const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
   const aiSettings = loadClientAISettings();
@@ -251,7 +385,7 @@ export async function reanalyzeScreenshotCapture(
       body: JSON.stringify({
         type: capture.type,
         titleHint: capture.title,
-        textContent: capture.raw_content,
+        textContent: capture.raw_content ?? capture.extracted_text,
         sourceUrl: capture.source_url,
         imageBase64,
         existingNotebooks: notebooks.map((n) => n.name),
@@ -267,13 +401,18 @@ export async function reanalyzeScreenshotCapture(
     aiResult = await orchestrator.processCapture({
       type: capture.type,
       titleHint: capture.title,
-      textContent: capture.raw_content,
+      textContent: capture.raw_content ?? capture.extracted_text,
       sourceUrl: capture.source_url,
       imageBase64,
       existingNotebooks: notebooks.map((n) => n.name),
       isOnline,
     });
   }
+
+  const needsUpgrade =
+    aiResult.needsVisualAnalysis ||
+    aiResult.providerUsed === 'fallback' ||
+    aiResult.providerUsed === 'none';
 
   const updated: LocalCapture = {
     ...capture,
@@ -284,6 +423,7 @@ export async function reanalyzeScreenshotCapture(
     key_concepts: aiResult.analysis.key_concepts,
     ai_provider: aiResult.providerUsed,
     needs_visual_analysis: aiResult.needsVisualAnalysis,
+    sync_status: accessToken && isOnline ? 'synced' : needsUpgrade ? 'needs_upgrade' : 'local_processed',
     updated_at: new Date().toISOString(),
   };
 

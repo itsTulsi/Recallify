@@ -1,15 +1,42 @@
-import type { Metadata } from 'next';
+import { Suspense } from 'react';
+import type { Metadata, Viewport } from 'next';
+import { Inter } from 'next/font/google';
+import 'katex/dist/katex.min.css';
 import './globals.css';
+import { AppShell } from '@/components/AppShell';
+import { WorkspaceProvider } from '@/context/WorkspaceContext';
+
+const inter = Inter({
+  subsets: ['latin'],
+  variable: '--font-inter',
+  display: 'swap',
+});
 
 export const metadata: Metadata = {
-  title: 'Recallify — Personal Digital Memory',
-  description: 'Capture, understand, organize, and semantically recall everything you encounter online.',
+  title: 'Recallify — AI Visual Knowledge Management',
+  description: 'Capture screenshots, highlights, webpages, and quick notes — studied, organized, and recalled by AI.',
+  other: {
+    'darkreader-lock': 'true',
+  },
+};
+
+export const viewport: Viewport = {
+  themeColor: '#0E1B34',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="dark">
-      <body className="min-h-screen antialiased selection:bg-indigo-500/30">{children}</body>
+    <html lang="en" className={inter.variable} suppressHydrationWarning>
+      <body
+        suppressHydrationWarning
+        className="min-h-dvh bg-canvas text-ink antialiased selection:bg-accent selection:text-white"
+      >
+        <Suspense fallback={null}>
+          <WorkspaceProvider>
+            <AppShell>{children}</AppShell>
+          </WorkspaceProvider>
+        </Suspense>
+      </body>
     </html>
   );
 }

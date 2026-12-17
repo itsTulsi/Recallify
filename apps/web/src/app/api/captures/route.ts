@@ -1,12 +1,13 @@
+import { ipv4Fetch } from '@/lib/node-dns';
 import { NextResponse } from 'next/server';
 import { AIOrchestrator } from '@recallify/ai';
 import {
-  getScreenshotSignedUrl,
   listCaptures,
   listNotebooks,
   resolveOrCreateNotebook,
   saveCaptureChunks,
-  uploadScreenshot,
+  saveScreenshotFile,
+  upsertCapture,
 } from '@recallify/db';
 import {
   CreateCaptureInputSchema,
@@ -20,37 +21,32 @@ import { getServerAISettings } from '@/lib/settings';
 export async function GET(request: Request) {
   const auth = await getAuthContext(request);
   if (!auth) {
-    return NextResponse.json({ error: 'Unauthorized or Supabase not configured' }, { status: 401 });
+    return NextResponse.json({ error: 'Unauthorized or database not configured' }, { status: 401 });
   }
 
   const { searchParams } = new URL(request.url);
   const typeParam = searchParams.get('type') as CaptureType | null;
   const notebookId = searchParams.get('notebook_id') || undefined;
   const concept = searchParams.get('concept') || undefined;
+  const fromDate = searchParams.get('from_date') || undefined;
+  const toDate = searchParams.get('to_date') || undefined;
 
-  const captures = await listCaptures(auth.supabase, {
+  const captures = await listCaptures(auth.userId, {
     type: typeParam || undefined,
     notebook_id: notebookId,
     concept,
+    from_date: fromDate,
+    to_date: toDate,
     limit: 100,
   });
 
-  const enriched = await Promise.all(
-    captures.map(async (c) => ({
-      ...c,
-      screenshot_url: c.screenshot_path
-        ? await getScreenshotSignedUrl(auth.supabase, c.screenshot_path)
-        : null,
-    }))
-  );
-
-  return NextResponse.json({ captures: enriched });
+  return NextResponse.json({ captures });
 }
 
 export async function POST(request: Request) {
   const auth = await getAuthContext(request);
   if (!auth) {
-    return NextResponse.json({ error: 'Unauthorized or Supabase not configured' }, { status: 401 });
+    return NextResponse.json({ error: 'Unauthorized or database not configured' }, { status: 401 });
   }
 
   try {
@@ -66,8 +62,7 @@ export async function POST(request: Request) {
     if (input.image_base64) {
       const cleanBase64 = input.image_base64.replace(/^data:image\/[a-zA-Z+]+;base64,/, '');
       const bytes = Uint8Array.from(Buffer.from(cleanBase64, 'base64'));
-      screenshotPath = await uploadScreenshot(
-        auth.supabase,
+      screenshotPath = await saveScreenshotFile(
         auth.userId,
         captureId,
         bytes,
@@ -75,8 +70,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const existingNotebooks = await listNotebooks(auth.supabase);
-    const orchestrator = new AIOrchestrator(aiSettings);
+    const existingNotebooks = await listNotebooks(auth.userId);
+    const orchestrator = new AIOrchestrator(aiSettings, { fetchFn: ipv4Fetch });
 
     const aiResult = await orchestrator.processCapture({
       type: input.type,
@@ -92,14 +87,13 @@ export async function POST(request: Request) {
     let notebookId = input.notebook_id ?? null;
     if (!notebookId) {
       const nb = await resolveOrCreateNotebook(
-        auth.supabase,
         auth.userId,
         aiResult.analysis.suggested_notebook
       );
       notebookId = nb.id;
     }
 
-    const row = {
+    const capture = await upsertCapture({
       id: captureId,
       user_id: auth.userId,
       notebook_id: notebookId,
@@ -118,25 +112,13 @@ export async function POST(request: Request) {
       needs_visual_analysis: aiResult.needsVisualAnalysis,
       processing_status: 'completed',
       embedding: aiResult.embedding,
-    };
-
-    const { data, error } = await auth.supabase
-      .from('captures')
-      .upsert(row, { onConflict: 'id' })
-      .select('*, notebook:notebooks(*)')
-      .single();
-
-    if (error) throw error;
+    });
 
     if (aiResult.chunks.length > 0) {
-      await saveCaptureChunks(auth.supabase, auth.userId, captureId, aiResult.chunks);
+      await saveCaptureChunks(auth.userId, captureId, aiResult.chunks);
     }
 
-    const screenshot_url = screenshotPath
-      ? await getScreenshotSignedUrl(auth.supabase, screenshotPath)
-      : null;
-
-    return NextResponse.json({ capture: { ...data, screenshot_url } }, { status: 201 });
+    return NextResponse.json({ capture }, { status: 201 });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to create capture';
     return NextResponse.json({ error: message }, { status: 400 });

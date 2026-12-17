@@ -1,4 +1,4 @@
-import type { Capture } from './types';
+import type { Capture, DateFilterValue } from './types';
 
 /**
  * Extracts a clean hostname (without leading www.) from a URL string.
@@ -96,4 +96,63 @@ export function cosineSimilarity(a: number[], b: number[]): number {
  */
 export function normalizeConcept(concept: string): string {
   return concept.trim().replace(/\s+/g, ' ');
+}
+
+function parseLocalDateBoundary(ymd: string, endOfDay: boolean): Date | null {
+  const match = ymd.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const dt = endOfDay
+    ? new Date(year, month - 1, day, 23, 59, 59, 999)
+    : new Date(year, month - 1, day, 0, 0, 0, 0);
+  return Number.isNaN(dt.getTime()) ? null : dt;
+}
+
+/**
+ * Converts a UI DateFilterValue (particular date or between two dates) into ISO bounds.
+ */
+export function dateFilterToBounds(filter: DateFilterValue): {
+  from_date?: string;
+  to_date?: string;
+} {
+  if (filter.mode === 'single') {
+    const start = parseLocalDateBoundary(filter.date, false);
+    const end = parseLocalDateBoundary(filter.date, true);
+    if (!start || !end) return {};
+    return { from_date: start.toISOString(), to_date: end.toISOString() };
+  }
+
+  if (filter.mode === 'range') {
+    let start = filter.fromDate ? parseLocalDateBoundary(filter.fromDate, false) : null;
+    let end = filter.toDate ? parseLocalDateBoundary(filter.toDate, true) : null;
+    if (start && end && start.getTime() > end.getTime()) {
+      const swappedStart = parseLocalDateBoundary(filter.toDate, false);
+      const swappedEnd = parseLocalDateBoundary(filter.fromDate, true);
+      start = swappedStart;
+      end = swappedEnd;
+    }
+    return {
+      ...(start ? { from_date: start.toISOString() } : {}),
+      ...(end ? { to_date: end.toISOString() } : {}),
+    };
+  }
+
+  return {};
+}
+
+/**
+ * Checks whether an ISO timestamp falls within optional ISO date bounds.
+ */
+export function isTimestampInDateBounds(
+  timestampIso: string,
+  bounds: { from_date?: string; to_date?: string }
+): boolean {
+  if (!bounds.from_date && !bounds.to_date) return true;
+  const ts = new Date(timestampIso).getTime();
+  if (Number.isNaN(ts)) return false;
+  if (bounds.from_date && ts < new Date(bounds.from_date).getTime()) return false;
+  if (bounds.to_date && ts > new Date(bounds.to_date).getTime()) return false;
+  return true;
 }

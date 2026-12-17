@@ -1,169 +1,441 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Pool } from 'pg';
 import type { Capture, Notebook, SearchFilters, SearchResult } from '@recallify/shared';
+import { getPool, toSqlVector } from './client';
+import { getScreenshotApiUrl } from './storage';
 
-const NOTEBOOK_PALETTE = ['#6366f1', '#0ea5e9', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#14b8a6'];
+const NOTEBOOK_PALETTE = ['#1a66ff', '#0ea5e9', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#14b8a6'];
 
 export function pickNotebookColor(seed: string): string {
   let hash = 0;
   for (let i = 0; i < seed.length; i++) {
     hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
   }
-  return NOTEBOOK_PALETTE[hash % NOTEBOOK_PALETTE.length] ?? '#6366f1';
+  return NOTEBOOK_PALETTE[hash % NOTEBOOK_PALETTE.length] ?? '#1a66ff';
 }
 
-export async function listNotebooks(supabase: SupabaseClient): Promise<Notebook[]> {
-  const { data, error } = await supabase
-    .from('notebooks')
-    .select('*')
-    .order('name', { ascending: true });
+export async function listNotebooks(userId: string, pool: Pool = getPool()): Promise<Notebook[]> {
+  const { rows } = await pool.query<Notebook>(
+    `select id, user_id, name, description, icon, color, is_ai_generated, created_at, updated_at
+     from public.notebooks
+     where user_id = $1
+     order by name asc`,
+    [userId]
+  );
+  return rows;
+}
 
-  if (error) throw error;
-  return (data ?? []) as Notebook[];
+export async function upsertNotebook(
+  userId: string,
+  input: {
+    id?: string;
+    name: string;
+    description?: string | null;
+    icon?: string;
+    color?: string;
+    is_ai_generated?: boolean;
+  },
+  pool: Pool = getPool()
+): Promise<Notebook> {
+  const cleanName = input.name.trim().slice(0, 80) || 'General';
+  if (input.id) {
+    const { rows } = await pool.query<Notebook>(
+      `insert into public.notebooks (id, user_id, name, description, icon, color, is_ai_generated)
+       values ($1, $2, $3, $4, $5, $6, $7)
+       on conflict (id) do update set
+         name = excluded.name,
+         description = excluded.description,
+         icon = excluded.icon,
+         color = excluded.color
+       returning *`,
+      [
+        input.id,
+        userId,
+        cleanName,
+        input.description ?? null,
+        input.icon ?? 'folder',
+        input.color ?? pickNotebookColor(cleanName),
+        input.is_ai_generated ?? false,
+      ]
+    );
+    return rows[0]!;
+  }
+
+  const { rows } = await pool.query<Notebook>(
+    `insert into public.notebooks (user_id, name, description, icon, color, is_ai_generated)
+     values ($1, $2, $3, $4, $5, $6)
+     returning *`,
+    [
+      userId,
+      cleanName,
+      input.description ?? null,
+      input.icon ?? 'folder',
+      input.color ?? pickNotebookColor(cleanName),
+      input.is_ai_generated ?? false,
+    ]
+  );
+  return rows[0]!;
+}
+
+export async function deleteNotebookById(
+  userId: string,
+  notebookId: string,
+  pool: Pool = getPool()
+): Promise<void> {
+  await pool.query(`delete from public.notebooks where id = $1 and user_id = $2`, [
+    notebookId,
+    userId,
+  ]);
 }
 
 export async function resolveOrCreateNotebook(
-  supabase: SupabaseClient,
   userId: string,
-  notebookName: string
+  notebookName: string,
+  pool: Pool = getPool()
 ): Promise<Notebook> {
   const cleanName = notebookName.trim().slice(0, 80) || 'General';
-  const existing = await listNotebooks(supabase);
+  const existing = await listNotebooks(userId, pool);
   const match = existing.find((n) => n.name.toLowerCase() === cleanName.toLowerCase());
   if (match) return match;
 
-  const { data, error } = await supabase
-    .from('notebooks')
-    .insert({
-      user_id: userId,
+  return upsertNotebook(
+    userId,
+    {
       name: cleanName,
       color: pickNotebookColor(cleanName),
       icon: 'sparkles',
       is_ai_generated: true,
-    })
-    .select('*')
-    .single();
+    },
+    pool
+  );
+}
 
-  if (error) throw error;
-  return data as Notebook;
+interface CaptureDbRow extends Capture {
+  nb_id?: string | null;
+  nb_user_id?: string | null;
+  nb_name?: string | null;
+  nb_description?: string | null;
+  nb_icon?: string | null;
+  nb_color?: string | null;
+  nb_is_ai_generated?: boolean | null;
+  nb_created_at?: string | null;
+  nb_updated_at?: string | null;
+}
+
+function hydrateCaptureRow(row: CaptureDbRow): Capture {
+  const notebook: Notebook | null = row.nb_id
+    ? {
+        id: row.nb_id,
+        user_id: row.nb_user_id!,
+        name: row.nb_name!,
+        description: row.nb_description ?? null,
+        icon: row.nb_icon ?? 'folder',
+        color: row.nb_color ?? '#1a66ff',
+        is_ai_generated: Boolean(row.nb_is_ai_generated),
+        created_at: row.nb_created_at!,
+        updated_at: row.nb_updated_at!,
+      }
+    : null;
+
+  return {
+    id: row.id,
+    user_id: row.user_id,
+    notebook_id: row.notebook_id,
+    type: row.type,
+    title: row.title,
+    raw_content: row.raw_content,
+    extracted_text: row.extracted_text,
+    visual_explanation: row.visual_explanation,
+    summary: row.summary,
+    key_concepts: row.key_concepts ?? [],
+    source_url: row.source_url,
+    source_domain: row.source_domain,
+    screenshot_path: row.screenshot_path,
+    screenshot_url: getScreenshotApiUrl(row.screenshot_path),
+    captured_at: row.captured_at,
+    ai_provider: row.ai_provider,
+    needs_visual_analysis: row.needs_visual_analysis,
+    processing_status: row.processing_status,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+    notebook,
+  };
 }
 
 export async function listCaptures(
-  supabase: SupabaseClient,
-  filters?: SearchFilters
+  userId: string,
+  filters?: SearchFilters,
+  pool: Pool = getPool()
 ): Promise<Capture[]> {
-  let query = supabase
-    .from('captures')
-    .select('*, notebook:notebooks(*)')
-    .order('captured_at', { ascending: false })
-    .limit(filters?.limit ?? 50);
+  const conditions: string[] = ['c.user_id = $1'];
+  const values: unknown[] = [userId];
 
-  if (filters?.notebook_id) query = query.eq('notebook_id', filters.notebook_id);
-  if (filters?.type) query = query.eq('type', filters.type);
-  if (filters?.concept) query = query.contains('key_concepts', [filters.concept]);
-  if (filters?.from_date) query = query.gte('captured_at', filters.from_date);
-  if (filters?.to_date) query = query.lte('captured_at', filters.to_date);
+  if (filters?.notebook_id) {
+    values.push(filters.notebook_id);
+    conditions.push(`c.notebook_id = $${values.length}`);
+  }
+  if (filters?.type) {
+    values.push(filters.type);
+    conditions.push(`c.type = $${values.length}::capture_type`);
+  }
+  if (filters?.concept) {
+    values.push(filters.concept);
+    conditions.push(`$${values.length} = any(c.key_concepts)`);
+  }
+  if (filters?.from_date) {
+    values.push(filters.from_date);
+    conditions.push(`c.captured_at >= $${values.length}`);
+  }
+  if (filters?.to_date) {
+    values.push(filters.to_date);
+    conditions.push(`c.captured_at <= $${values.length}`);
+  }
 
-  const { data, error } = await query;
-  if (error) throw error;
-  return (data ?? []) as Capture[];
+  values.push(filters?.limit ?? 100);
+  const limitIdx = values.length;
+
+  const { rows } = await pool.query<CaptureDbRow>(
+    `select
+       c.id, c.user_id, c.notebook_id, c.type, c.title, c.raw_content,
+       c.extracted_text, c.visual_explanation, c.summary, c.key_concepts,
+       c.source_url, c.source_domain, c.screenshot_path, c.captured_at,
+       c.ai_provider, c.needs_visual_analysis, c.processing_status,
+       c.created_at, c.updated_at,
+       n.id as nb_id, n.user_id as nb_user_id, n.name as nb_name,
+       n.description as nb_description, n.icon as nb_icon, n.color as nb_color,
+       n.is_ai_generated as nb_is_ai_generated, n.created_at as nb_created_at,
+       n.updated_at as nb_updated_at
+     from public.captures c
+     left join public.notebooks n on n.id = c.notebook_id
+     where ${conditions.join(' and ')}
+     order by c.captured_at desc
+     limit $${limitIdx}`,
+    values
+  );
+
+  return rows.map(hydrateCaptureRow);
 }
 
 export async function getCaptureById(
-  supabase: SupabaseClient,
-  id: string
+  userId: string,
+  id: string,
+  pool: Pool = getPool()
 ): Promise<Capture | null> {
-  const { data, error } = await supabase
-    .from('captures')
-    .select('*, notebook:notebooks(*)')
-    .eq('id', id)
-    .maybeSingle();
+  const { rows } = await pool.query<CaptureDbRow>(
+    `select
+       c.id, c.user_id, c.notebook_id, c.type, c.title, c.raw_content,
+       c.extracted_text, c.visual_explanation, c.summary, c.key_concepts,
+       c.source_url, c.source_domain, c.screenshot_path, c.captured_at,
+       c.ai_provider, c.needs_visual_analysis, c.processing_status,
+       c.created_at, c.updated_at,
+       n.id as nb_id, n.user_id as nb_user_id, n.name as nb_name,
+       n.description as nb_description, n.icon as nb_icon, n.color as nb_color,
+       n.is_ai_generated as nb_is_ai_generated, n.created_at as nb_created_at,
+       n.updated_at as nb_updated_at
+     from public.captures c
+     left join public.notebooks n on n.id = c.notebook_id
+     where c.id = $1 and c.user_id = $2
+     limit 1`,
+    [id, userId]
+  );
 
-  if (error) throw error;
-  return (data as Capture | null) ?? null;
+  return rows[0] ? hydrateCaptureRow(rows[0]) : null;
+}
+
+export async function upsertCapture(
+  row: {
+    id: string;
+    user_id: string;
+    notebook_id: string | null;
+    type: Capture['type'];
+    title: string;
+    raw_content: string | null;
+    extracted_text: string | null;
+    visual_explanation: string | null;
+    summary: string | null;
+    key_concepts: string[];
+    source_url: string | null;
+    source_domain: string | null;
+    screenshot_path: string | null;
+    captured_at: string;
+    ai_provider: Capture['ai_provider'];
+    needs_visual_analysis: boolean;
+    processing_status: Capture['processing_status'];
+    embedding: number[] | null;
+  },
+  pool: Pool = getPool()
+): Promise<Capture> {
+  const vec = toSqlVector(row.embedding);
+
+  await pool.query(
+    `insert into public.captures (
+       id, user_id, notebook_id, type, title, raw_content, extracted_text,
+       visual_explanation, summary, key_concepts, source_url, source_domain,
+       screenshot_path, captured_at, ai_provider, needs_visual_analysis,
+       processing_status, embedding
+     ) values (
+       $1, $2, $3, $4::capture_type, $5, $6, $7,
+       $8, $9, $10, $11, $12,
+       $13, $14, $15::ai_provider_type, $16,
+       $17::processing_status, $18::vector
+     )
+     on conflict (id) do update set
+       notebook_id = excluded.notebook_id,
+       title = excluded.title,
+       raw_content = excluded.raw_content,
+       extracted_text = excluded.extracted_text,
+       visual_explanation = excluded.visual_explanation,
+       summary = excluded.summary,
+       key_concepts = excluded.key_concepts,
+       source_url = excluded.source_url,
+       source_domain = excluded.source_domain,
+       screenshot_path = coalesce(excluded.screenshot_path, public.captures.screenshot_path),
+       ai_provider = excluded.ai_provider,
+       needs_visual_analysis = excluded.needs_visual_analysis,
+       processing_status = excluded.processing_status,
+       embedding = coalesce(excluded.embedding, public.captures.embedding)`,
+    [
+      row.id,
+      row.user_id,
+      row.notebook_id,
+      row.type,
+      row.title,
+      row.raw_content,
+      row.extracted_text,
+      row.visual_explanation,
+      row.summary,
+      row.key_concepts,
+      row.source_url,
+      row.source_domain,
+      row.screenshot_path,
+      row.captured_at,
+      row.ai_provider,
+      row.needs_visual_analysis,
+      row.processing_status,
+      vec,
+    ]
+  );
+
+  const saved = await getCaptureById(row.user_id, row.id, pool);
+  if (!saved) throw new Error('Failed to load saved capture.');
+  return saved;
+}
+
+export async function updateCaptureById(
+  userId: string,
+  id: string,
+  updates: {
+    title?: string;
+    raw_content?: string | null;
+    extracted_text?: string | null;
+    visual_explanation?: string | null;
+    summary?: string | null;
+    key_concepts?: string[];
+    notebook_id?: string | null;
+  },
+  pool: Pool = getPool()
+): Promise<Capture | null> {
+  const fields: string[] = [];
+  const values: unknown[] = [];
+
+  const entries = Object.entries(updates).filter(([, v]) => v !== undefined);
+  if (entries.length === 0) return getCaptureById(userId, id, pool);
+
+  for (const [key, val] of entries) {
+    values.push(val);
+    fields.push(`${key} = $${values.length}`);
+  }
+
+  values.push(id, userId);
+  await pool.query(
+    `update public.captures
+     set ${fields.join(', ')}
+     where id = $${values.length - 1} and user_id = $${values.length}`,
+    values
+  );
+
+  return getCaptureById(userId, id, pool);
+}
+
+export async function deleteCaptureById(
+  userId: string,
+  id: string,
+  pool: Pool = getPool()
+): Promise<void> {
+  await pool.query(`delete from public.captures where id = $1 and user_id = $2`, [id, userId]);
 }
 
 export async function saveCaptureChunks(
-  supabase: SupabaseClient,
   userId: string,
   captureId: string,
-  chunks: Array<{ chunk_index: number; content: string; embedding: number[] }>
+  chunks: Array<{ chunk_index: number; content: string; embedding: number[] }>,
+  pool: Pool = getPool()
 ): Promise<void> {
-  await supabase.from('capture_chunks').delete().eq('capture_id', captureId);
+  await pool.query(`delete from public.capture_chunks where capture_id = $1 and user_id = $2`, [
+    captureId,
+    userId,
+  ]);
   if (chunks.length === 0) return;
 
-  const rows = chunks.map((chunk) => ({
-    user_id: userId,
-    capture_id: captureId,
-    chunk_index: chunk.chunk_index,
-    content: chunk.content,
-    embedding: chunk.embedding,
-  }));
-
-  const { error } = await supabase.from('capture_chunks').insert(rows);
-  if (error) throw error;
+  for (const chunk of chunks) {
+    const vec = toSqlVector(chunk.embedding);
+    if (!vec) continue;
+    await pool.query(
+      `insert into public.capture_chunks (user_id, capture_id, chunk_index, content, embedding)
+       values ($1, $2, $3, $4, $5::vector)`,
+      [userId, captureId, chunk.chunk_index, chunk.content, vec]
+    );
+  }
 }
 
 export async function hybridSearchCaptures(
-  supabase: SupabaseClient,
+  userId: string,
   params: {
     queryText: string;
     queryEmbedding: number[] | null;
     filters?: SearchFilters;
-  }
+  },
+  pool: Pool = getPool()
 ): Promise<SearchResult[]> {
-  const { data, error } = await supabase.rpc('match_captures', {
-    query_text: params.queryText,
-    query_embedding: params.queryEmbedding,
-    match_count: params.filters?.limit ?? 20,
-    filter_notebook_id: params.filters?.notebook_id ?? null,
-    filter_type: params.filters?.type ?? null,
-    filter_concept: params.filters?.concept ?? null,
-    filter_from: params.filters?.from_date ?? null,
-    filter_to: params.filters?.to_date ?? null,
-  });
+  const vec = toSqlVector(params.queryEmbedding);
 
-  if (error) throw error;
+  const { rows } = await pool.query<
+    Capture & {
+      score: number;
+      match_source: 'semantic' | 'keyword' | 'hybrid';
+      matched_snippet?: string;
+    }
+  >(
+    `select * from public.match_captures(
+       $1::uuid,
+       $2::text,
+       $3::vector,
+       $4::int,
+       $5::uuid,
+       $6::capture_type,
+       $7::text,
+       $8::timestamptz,
+       $9::timestamptz
+     )`,
+    [
+      userId,
+      params.queryText,
+      vec,
+      params.filters?.limit ?? 20,
+      params.filters?.notebook_id ?? null,
+      params.filters?.type ?? null,
+      params.filters?.concept ?? null,
+      params.filters?.from_date ?? null,
+      params.filters?.to_date ?? null,
+    ]
+  );
 
-  type RpcRow = Capture & {
-    score: number;
-    match_source: 'semantic' | 'keyword' | 'hybrid';
-    matched_snippet?: string;
-  };
-
-  return ((data ?? []) as RpcRow[]).map((row) => ({
-    capture: row,
+  return rows.map((row) => ({
+    capture: {
+      ...row,
+      screenshot_url: getScreenshotApiUrl(row.screenshot_path),
+    },
     score: row.score,
     match_source: row.match_source,
     matched_snippet: row.matched_snippet,
   }));
-}
-
-export async function uploadScreenshot(
-  supabase: SupabaseClient,
-  userId: string,
-  captureId: string,
-  bytes: Uint8Array,
-  mimeType = 'image/png'
-): Promise<string> {
-  const ext = mimeType.includes('jpeg') || mimeType.includes('jpg') ? 'jpg' : mimeType.includes('webp') ? 'webp' : 'png';
-  const path = `${userId}/${captureId}.${ext}`;
-  const { error } = await supabase.storage
-    .from('screenshots')
-    .upload(path, bytes, { contentType: mimeType, upsert: true });
-
-  if (error) throw error;
-  return path;
-}
-
-export async function getScreenshotSignedUrl(
-  supabase: SupabaseClient,
-  path: string,
-  expiresInSeconds = 3600
-): Promise<string | null> {
-  const { data, error } = await supabase.storage
-    .from('screenshots')
-    .createSignedUrl(path, expiresInSeconds);
-
-  if (error) return null;
-  return data.signedUrl;
 }

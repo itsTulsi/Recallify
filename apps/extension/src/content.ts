@@ -14,16 +14,16 @@ function showToast(message: string, isError = false) {
     zIndex: '2147483647',
     padding: '10px 16px',
     borderRadius: '10px',
-    background: isError ? '#7f1d1d' : '#1e1b4b',
+    background: isError ? '#7f1d1d' : '#0f172a',
     color: '#f8fafc',
-    border: isError ? '1px solid #ef4444' : '1px solid #6366f1',
+    border: isError ? '1px solid #ef4444' : '1px solid #1a66ff',
     fontFamily: 'Inter, system-ui, sans-serif',
     fontSize: '13px',
     fontWeight: '500',
-    boxShadow: '0 10px 25px rgba(0,0,0,0.35)',
+    boxShadow: '0 10px 25px rgba(0,0,0,0.3)',
   });
   document.body.appendChild(el);
-  setTimeout(() => el.remove(), 3200);
+  setTimeout(() => el.remove(), 3400);
 }
 
 function extractReadablePage() {
@@ -64,8 +64,8 @@ function startRegionSelector(): Promise<{
     const box = document.createElement('div');
     Object.assign(box.style, {
       position: 'fixed',
-      border: '2px solid #818cf8',
-      background: 'rgba(99, 102, 241, 0.15)',
+      border: '2px solid #1a66ff',
+      background: 'rgba(26, 102, 255, 0.15)',
       display: 'none',
       pointerEvents: 'none',
     });
@@ -130,16 +130,29 @@ function startRegionSelector(): Promise<{
   });
 }
 
-// Bridge queued local captures to the Recallify web app when visiting localhost/app
+function drainAndPostToWebApp() {
+  chrome.runtime.sendMessage({ action: 'DRAIN_ALL' }, (resp) => {
+    if (!resp) return;
+    const ready = Array.isArray(resp.ready) ? resp.ready : [];
+    const queue = Array.isArray(resp.queue) ? resp.queue : [];
+    if (ready.length === 0 && queue.length === 0) return;
+
+    window.postMessage(
+      {
+        type: 'RECALLIFY_EXTENSION_QUEUE_DATA',
+        ready,
+        items: queue,
+      },
+      '*'
+    );
+  });
+}
+
+// Bridge queued/analyzed captures to the Recallify web app
 window.addEventListener('message', (event) => {
   if (event.source !== window) return;
   if (event.data?.type === 'RECALLIFY_PULL_EXTENSION_QUEUE') {
-    chrome.runtime.sendMessage({ action: 'DRAIN_QUEUE' }, (resp) => {
-      window.postMessage(
-        { type: 'RECALLIFY_EXTENSION_QUEUE_DATA', items: resp?.items ?? [] },
-        '*'
-      );
-    });
+    drainAndPostToWebApp();
   }
 });
 
@@ -160,6 +173,11 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   if (message.action === 'SHOW_TOAST') {
     showToast(message.text, Boolean(message.isError));
+    return false;
+  }
+
+  if (message.action === 'NOTIFY_QUEUE_READY') {
+    drainAndPostToWebApp();
     return false;
   }
 

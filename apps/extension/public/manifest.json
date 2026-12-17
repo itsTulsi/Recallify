@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Recallify — Personal Digital Memory Clipper",
   "version": "0.1.0",
-  "description": "Capture screenshots, text highlights, webpages, and quick notes into Recallify with online/offline AI analysis.",
-  "permissions": ["activeTab", "contextMenus", "scripting", "storage", "tabs"],
+  "description": "Capture screenshots, text highlights, webpages, and quick notes into Recallify with background AI analysis.",
+  "permissions": ["activeTab", "alarms", "contextMenus", "scripting", "storage", "tabs"],
   "host_permissions": [
     "http://localhost:3000/*",
     "http://localhost:11434/*",
@@ -30,6 +30,12 @@
         "default": "Alt+Shift+R"
       },
       "description": "Open Recallify quick capture popup"
+    },
+    "capture-screenshot": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "Take a screenshot and analyze with Recallify AI in background"
     }
   }
 }

@@ -3,10 +3,22 @@
 import { useEffect, useState } from 'react';
 import type { CaptureType, Notebook } from '@recallify/shared';
 import type { CreateCapturePayload } from '@/lib/recallify-client';
-import { Camera, FileText, Globe, Highlighter, Loader2, Sparkles, Upload, X } from 'lucide-react';
+import { ScreenRegionModal } from './ScreenRegionModal';
+import {
+  Camera,
+  Crop,
+  FileText,
+  Globe,
+  Highlighter,
+  Loader2,
+  Sparkles,
+  Upload,
+  X,
+} from 'lucide-react';
 
 interface CaptureComposerModalProps {
   open: boolean;
+  initialType?: CaptureType;
   notebooks: Notebook[];
   onClose: () => void;
   onSubmit: (payload: CreateCapturePayload) => Promise<void>;
@@ -21,11 +33,12 @@ const TABS: Array<{ type: CaptureType; label: string; icon: React.ComponentType<
 
 export function CaptureComposerModal({
   open,
+  initialType,
   notebooks,
   onClose,
   onSubmit,
 }: CaptureComposerModalProps) {
-  const [type, setType] = useState<CaptureType>('note');
+  const [type, setType] = useState<CaptureType>(initialType ?? 'note');
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [sourceUrl, setSourceUrl] = useState('');
@@ -35,6 +48,15 @@ export function CaptureComposerModal({
   const [extractingUrl, setExtractingUrl] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [capturedFrame, setCapturedFrame] = useState<string | null>(null);
+  const [regionOpen, setRegionOpen] = useState(false);
+
+  useEffect(() => {
+    if (open && initialType) {
+      setType(initialType);
+    }
+  }, [open, initialType]);
 
   useEffect(() => {
     if (!open) return;
@@ -67,6 +89,46 @@ export function CaptureComposerModal({
     reader.readAsDataURL(file);
   }
 
+  async function handleCaptureScreenRegion() {
+    setError(null);
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      setError('Screen capture is not supported in this browser. Paste or upload an image instead.');
+      return;
+    }
+
+    let stream: MediaStream | null = null;
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { displaySurface: 'monitor' } as MediaTrackConstraints,
+        audio: false,
+      });
+
+      const video = document.createElement('video');
+      video.srcObject = stream;
+      video.muted = true;
+      await video.play();
+
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth || 1280;
+      canvas.height = video.videoHeight || 720;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        setCapturedFrame(canvas.toDataURL('image/png'));
+        setType('screenshot');
+        setRegionOpen(true);
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name !== 'AbortError' && err.name !== 'NotAllowedError') {
+        setError(err.message);
+      }
+    } finally {
+      stream?.getTracks().forEach((t) => t.stop());
+    }
+  }
+
   async function handleFetchUrl() {
     if (!sourceUrl.trim()) return;
     setExtractingUrl(true);
@@ -92,7 +154,7 @@ export function CaptureComposerModal({
     e.preventDefault();
     setError(null);
     if (type === 'screenshot' && !imageBase64) {
-      setError('Please upload or paste (Ctrl+V) a screenshot/image.');
+      setError('Please upload, paste (Ctrl+V), or capture a screen region.');
       return;
     }
     if (type !== 'screenshot' && !content.trim() && !sourceUrl.trim()) {
@@ -125,191 +187,220 @@ export function CaptureComposerModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-2xl rounded-2xl border border-[#262f49] bg-[#121624] p-6 shadow-2xl">
-        <div className="mb-4 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Sparkles className="h-5 w-5 text-indigo-400" />
-            <h2 className="text-lg font-semibold text-white">Capture to Recallify</h2>
-          </div>
-          <button onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-white/5 hover:text-white">
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        {/* Mode Tabs */}
-        <div className="mb-5 grid grid-cols-4 gap-2">
-          {TABS.map(({ type: t, label, icon: Icon }) => (
+    <>
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B1220]/75 p-4 backdrop-blur-xs">
+        <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-[#CBD5E1]/40 bg-white text-[#0F172A] shadow-2xl">
+          {/* Header */}
+          <div className="flex items-center justify-between border-b border-[#2A3F66] bg-[#14264A] px-6 py-4 text-white">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-5 w-5 text-[#A9C0F5]" />
+              <h2 className="text-base font-semibold">Capture to Recallify</h2>
+            </div>
             <button
-              key={t}
-              type="button"
-              onClick={() => setType(t)}
-              className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition ${
-                type === t
-                  ? 'border-indigo-500/60 bg-indigo-600/20 text-indigo-200'
-                  : 'border-[#232b42] bg-[#161b2d] text-slate-400 hover:text-white'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {label}
-            </button>
-          ))}
-        </div>
-
-        <form onSubmit={handleFormSubmit} className="space-y-4">
-          {/* Source URL row */}
-          {(type === 'webpage' || type === 'highlight' || type === 'note' || type === 'screenshot') && (
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-400">
-                Source URL {type === 'webpage' ? '(required for extraction)' : '(optional)'}
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="url"
-                  value={sourceUrl}
-                  onChange={(e) => setSourceUrl(e.target.value)}
-                  placeholder="https://..."
-                  className="flex-1 rounded-xl border border-[#262f49] bg-[#0d101b] px-3 py-2 text-sm text-white placeholder:text-slate-600 focus:border-indigo-500 focus:outline-none"
-                />
-                {type === 'webpage' && (
-                  <button
-                    type="button"
-                    disabled={extractingUrl || !sourceUrl}
-                    onClick={handleFetchUrl}
-                    className="rounded-xl border border-indigo-500/40 bg-indigo-600/20 px-3 py-2 text-xs font-medium text-indigo-200 hover:bg-indigo-600/30 disabled:opacity-40"
-                  >
-                    {extractingUrl ? 'Extracting...' : 'Fetch & Extract'}
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Screenshot upload/paste */}
-          {type === 'screenshot' && (
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-400">
-                Upload or Paste (Ctrl+V) Screenshot — AI will study its contents, explain it, and extract text
-              </label>
-              {imageBase64 ? (
-                <div className="relative overflow-hidden rounded-xl border border-[#262f49] bg-[#0b0d14]">
-                  <img src={imageBase64} alt="Preview" className="max-h-60 w-full object-contain" />
-                  <button
-                    type="button"
-                    onClick={() => setImageBase64(null)}
-                    className="absolute right-2 top-2 rounded-lg bg-black/70 px-2 py-1 text-xs text-white hover:bg-rose-600"
-                  >
-                    Remove
-                  </button>
-                </div>
-              ) : (
-                <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-[#2b3554] bg-[#0d101b] py-8 text-center transition hover:border-indigo-500/60">
-                  <Upload className="mb-2 h-6 w-6 text-indigo-400" />
-                  <span className="text-sm text-slate-300">Drop an image, click to browse, or press Ctrl+V</span>
-                  <span className="mt-1 text-xs text-slate-500">PNG, JPG, WebP</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) readFileAsDataUrl(file);
-                    }}
-                  />
-                </label>
-              )}
-            </div>
-          )}
-
-          {/* Title */}
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-400">
-              Title (leave blank to auto-generate with AI)
-            </label>
-            <input
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Optional title..."
-              className="w-full rounded-xl border border-[#262f49] bg-[#0d101b] px-3 py-2 text-sm text-white placeholder:text-slate-600 focus:border-indigo-500 focus:outline-none"
-            />
-          </div>
-
-          {/* Content */}
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-400">
-              {type === 'screenshot'
-                ? 'Personal context / caption (optional)'
-                : type === 'highlight'
-                  ? 'Highlighted passage'
-                  : 'Content / Notes'}
-            </label>
-            <textarea
-              rows={type === 'screenshot' ? 2 : 5}
-              value={content}
-              onChange={(e) => setContent(e.target.value)}
-              placeholder={
-                type === 'highlight'
-                  ? 'Paste the highlighted quote or snippet...'
-                  : type === 'screenshot'
-                    ? 'Add any personal thoughts about this screenshot...'
-                    : 'Write a quick note, paste article text, or record an insight...'
-              }
-              className="w-full rounded-xl border border-[#262f49] bg-[#0d101b] p-3 text-sm text-white placeholder:text-slate-600 focus:border-indigo-500 focus:outline-none"
-            />
-          </div>
-
-          {/* Notebook selection */}
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-400">Notebook</label>
-            <select
-              value={notebookId}
-              onChange={(e) => setNotebookId(e.target.value)}
-              className="w-full rounded-xl border border-[#262f49] bg-[#0d101b] px-3 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none"
-            >
-              <option value="">✨ Auto-categorize with AI</option>
-              {notebooks.map((nb) => (
-                <option key={nb.id} value={nb.id}>
-                  {nb.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {error && (
-            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
-              {error}
-            </div>
-          )}
-
-          <div className="flex items-center justify-end gap-3 pt-2">
-            <button
-              type="button"
               onClick={onClose}
-              className="rounded-xl px-4 py-2 text-sm text-slate-400 hover:text-white"
+              className="rounded-lg p-1.5 text-[#A9C0F5] transition hover:bg-[#243B6B] hover:text-white"
             >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-60"
-            >
-              {submitting ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Analyzing & Saving...
-                </>
-              ) : (
-                <>
-                  <Sparkles className="h-4 w-4" />
-                  Save & Analyze
-                </>
-              )}
+              <X className="h-5 w-5" />
             </button>
           </div>
-        </form>
+
+          <div className="p-6">
+            {/* Mode Tabs */}
+            <div className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {TABS.map(({ type: t, label, icon: Icon }) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setType(t)}
+                  className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                    type === t
+                      ? 'border-[#2F6FEB] bg-[#14264A] text-white shadow-xs'
+                      : 'border-[#CBD5E1]/30 bg-white/70 text-[#475569] hover:bg-white'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <form onSubmit={handleFormSubmit} className="space-y-4">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#475569]">
+                  Source URL {type === 'webpage' ? '(required for extraction)' : '(optional)'}
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="url"
+                    value={sourceUrl}
+                    onChange={(e) => setSourceUrl(e.target.value)}
+                    placeholder="https://..."
+                    className="flex-1 rounded-xl border border-[#CBD5E1]/40 bg-white/85 px-3 py-2 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:border-[#2F6FEB] focus:bg-white focus:outline-none"
+                  />
+                  {type === 'webpage' && (
+                    <button
+                      type="button"
+                      disabled={extractingUrl || !sourceUrl}
+                      onClick={handleFetchUrl}
+                      className="rounded-xl bg-[#14264A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#243B6B] disabled:opacity-40"
+                    >
+                      {extractingUrl ? 'Extracting...' : 'Fetch & Extract'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {type === 'screenshot' && (
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-semibold text-[#475569]">
+                      Upload, Paste (Ctrl+V), or Capture Screen Region
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleCaptureScreenRegion}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#14264A] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#243B6B]"
+                    >
+                      <Crop className="h-3.5 w-3.5 text-[#A9C0F5]" />
+                      Capture Screen Region
+                    </button>
+                  </div>
+
+                  {imageBase64 ? (
+                    <div className="relative overflow-hidden rounded-xl border border-[#CBD5E1]/40 bg-[#0B1220] p-2">
+                      <img src={imageBase64} alt="Preview" className="max-h-60 w-full rounded-lg object-contain" />
+                      <button
+                        type="button"
+                        onClick={() => setImageBase64(null)}
+                        className="absolute right-3 top-3 rounded-lg bg-[#14264A] px-2.5 py-1 text-xs font-medium text-white hover:bg-rose-700"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ) : (
+                    <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-[#CBD5E1]/50 bg-white/60 py-8 text-center transition hover:border-[#2F6FEB] hover:bg-white/85">
+                      <Upload className="mb-2 h-6 w-6 text-[#1E293B]" />
+                      <span className="text-sm font-semibold text-[#0F172A]">
+                        Drop an image, click to browse, or press Ctrl+V
+                      </span>
+                      <span className="mt-1 text-xs text-[#64748B]">PNG, JPG, WebP</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) readFileAsDataUrl(file);
+                        }}
+                      />
+                    </label>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#475569]">
+                  Title (leave blank to auto-generate with AI)
+                </label>
+                <input
+                  type="text"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="Optional title..."
+                  className="w-full rounded-xl border border-[#CBD5E1]/40 bg-white/85 px-3 py-2 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:border-[#2F6FEB] focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#475569]">
+                  {type === 'screenshot'
+                    ? 'Personal context / caption (optional)'
+                    : type === 'highlight'
+                      ? 'Highlighted passage'
+                      : 'Content / Notes'}
+                </label>
+                <textarea
+                  rows={type === 'screenshot' ? 2 : 5}
+                  value={content}
+                  onChange={(e) => setContent(e.target.value)}
+                  placeholder={
+                    type === 'highlight'
+                      ? 'Paste the highlighted quote or snippet...'
+                      : type === 'screenshot'
+                        ? 'Add any personal thoughts about this screenshot...'
+                        : 'Write a quick note, paste article text, or record an insight...'
+                  }
+                  className="w-full rounded-xl border border-[#CBD5E1]/40 bg-white/85 p-3 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:border-[#2F6FEB] focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#475569]">Notebook</label>
+                <select
+                  value={notebookId}
+                  onChange={(e) => setNotebookId(e.target.value)}
+                  className="w-full rounded-xl border border-[#CBD5E1]/40 bg-white/85 px-3 py-2 text-sm text-[#0F172A] focus:border-[#2F6FEB] focus:bg-white focus:outline-none"
+                >
+                  <option value="">Auto-categorize with AI</option>
+                  {notebooks.map((nb) => (
+                    <option key={nb.id} value={nb.id}>
+                      {nb.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {error && (
+                <div className="rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+                  {error}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="rounded-xl px-4 py-2 text-sm font-medium text-[#475569] hover:text-[#0F172A]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="flex items-center gap-2 rounded-xl bg-[#14264A] px-5 py-2 text-sm font-semibold text-white ring-1 ring-[#14264A] transition hover:bg-[#1E3668] disabled:opacity-60"
+                >
+                  {submitting ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Analyzing &amp; Saving...
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-4 w-4" />
+                      Save &amp; Analyze
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       </div>
-    </div>
+
+      <ScreenRegionModal
+        open={regionOpen}
+        frameDataUrl={capturedFrame}
+        onCancel={() => {
+          setRegionOpen(false);
+          setCapturedFrame(null);
+        }}
+        onConfirm={(cropped) => {
+          setImageBase64(cropped);
+          setImageMimeType('image/png');
+          setRegionOpen(false);
+          setCapturedFrame(null);
+        }}
+      />
+    </>
   );
 }

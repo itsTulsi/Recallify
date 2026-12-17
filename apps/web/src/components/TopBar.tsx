@@ -1,0 +1,206 @@
+'use client';
+
+import { useState } from 'react';
+import Link from 'next/link';
+import { useWorkspace } from '@/context/WorkspaceContext';
+import {
+  Bell,
+  Check,
+  Cloud,
+  CloudOff,
+  CloudUpload,
+  Eye,
+  Loader2,
+  Menu,
+  Search,
+  Settings,
+  Sparkles,
+  WifiOff,
+} from 'lucide-react';
+
+export function TopBar({ onOpenMenu }: { onOpenMenu: () => void }) {
+  const {
+    openSearch,
+    openAuth,
+    userEmail,
+    isOnline,
+    syncing,
+    pendingSyncCount,
+    needsVisionCount,
+    aiBadgeText,
+    syncNow,
+  } = useWorkspace();
+  const [bellOpen, setBellOpen] = useState(false);
+
+  const initial = (userEmail?.[0] ?? 'L').toUpperCase();
+  const alerts = !isOnline || pendingSyncCount > 0 || needsVisionCount > 0;
+
+  return (
+    <header className="relative z-20 flex h-[72px] shrink-0 items-center gap-3 border-b border-line bg-white px-4 md:px-6">
+      <button
+        type="button"
+        onClick={onOpenMenu}
+        title="Open navigation"
+        className="rounded-lg p-2 text-muted hover:bg-canvas md:hidden"
+      >
+        <Menu className="h-5 w-5" />
+      </button>
+
+      {/* Search */}
+      <div className="flex flex-1 justify-center">
+        <button
+          type="button"
+          onClick={openSearch}
+          className="flex h-11 w-full max-w-[680px] items-center gap-3 rounded-2xl border border-slate-300 bg-white px-4 text-left text-[15px] text-muted shadow-xs transition hover:border-accent"
+        >
+          <Search className="h-5 w-5 shrink-0 text-ink" />
+          <span className="flex-1 truncate">Search your memories, concepts, formulas or errors...</span>
+          <kbd className="hidden rounded-md border border-line bg-canvas px-2 py-0.5 text-xs font-medium text-muted sm:inline-block">
+            Ctrl + K
+          </kbd>
+        </button>
+      </div>
+
+      <div className="flex items-center gap-1 md:gap-3">
+        {/* Sync state */}
+        <button
+          type="button"
+          onClick={() => {
+            if (isOnline && pendingSyncCount > 0 && !syncing) void syncNow();
+          }}
+          title={
+            !isOnline
+              ? 'Offline: captures are queued until you reconnect'
+              : pendingSyncCount > 0
+                ? 'Process the queued captures'
+                : 'Everything is up to date'
+          }
+          className="flex items-center gap-2 rounded-xl px-2.5 py-2 text-sm text-ink transition hover:bg-canvas"
+        >
+          {!isOnline ? (
+            <CloudOff className="h-6 w-6 text-amber-600" strokeWidth={1.6} />
+          ) : syncing ? (
+            <Loader2 className="h-6 w-6 animate-spin text-accent" strokeWidth={1.6} />
+          ) : pendingSyncCount > 0 ? (
+            <CloudUpload className="h-6 w-6 text-accent" strokeWidth={1.6} />
+          ) : (
+            <span className="relative">
+              <Cloud className="h-6 w-6" strokeWidth={1.6} />
+              <span className="absolute -bottom-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-emerald-500 ring-2 ring-white">
+                <Check className="h-2.5 w-2.5 text-white" strokeWidth={3} />
+              </span>
+            </span>
+          )}
+          <span className="hidden lg:inline">
+            {!isOnline ? 'Offline' : syncing ? 'Syncing…' : pendingSyncCount > 0 ? `${pendingSyncCount} queued` : 'Synced'}
+          </span>
+        </button>
+
+        {/* Notifications */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setBellOpen((v) => !v)}
+            title="Notifications"
+            aria-expanded={bellOpen}
+            className="relative rounded-xl p-2.5 text-ink transition hover:bg-canvas"
+          >
+            <Bell className="h-6 w-6" strokeWidth={1.6} />
+            {alerts && (
+              <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-red-500 ring-2 ring-white" />
+            )}
+          </button>
+
+          {bellOpen && (
+            <>
+              <button
+                type="button"
+                aria-label="Close notifications"
+                className="fixed inset-0 z-30 cursor-default"
+                onClick={() => setBellOpen(false)}
+              />
+              <div className="absolute right-0 top-full z-40 mt-2 w-80 overflow-hidden rounded-2xl border border-line bg-white shadow-xl">
+                <div className="border-b border-line px-4 py-3 text-sm font-semibold">Notifications</div>
+                <ul className="divide-y divide-line text-sm">
+                  {!isOnline && (
+                    <Notice icon={<WifiOff className="h-4 w-4 text-amber-600" />} title="You're offline">
+                      New captures are saved locally and processed when you reconnect.
+                    </Notice>
+                  )}
+                  {pendingSyncCount > 0 && (
+                    <Notice icon={<CloudUpload className="h-4 w-4 text-accent" />} title={`${pendingSyncCount} capture${pendingSyncCount === 1 ? '' : 's'} in the queue`}>
+                      {isOnline ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBellOpen(false);
+                            void syncNow();
+                          }}
+                          className="mt-1.5 rounded-lg bg-navy px-3 py-1 text-xs font-semibold text-white hover:bg-navy-hi"
+                        >
+                          Process now
+                        </button>
+                      ) : (
+                        'They will sync automatically.'
+                      )}
+                    </Notice>
+                  )}
+                  {needsVisionCount > 0 && (
+                    <Notice icon={<Eye className="h-4 w-4 text-violet-600" />} title={`${needsVisionCount} image${needsVisionCount === 1 ? '' : 's'} waiting for vision analysis`}>
+                      Open the memory and choose Re-study Image.
+                    </Notice>
+                  )}
+                  {!alerts && (
+                    <Notice icon={<Check className="h-4 w-4 text-emerald-600" />} title="You're all caught up">
+                      Nothing needs your attention.
+                    </Notice>
+                  )}
+                  <Notice icon={<Sparkles className="h-4 w-4 text-muted" />} title="AI mode">
+                    {aiBadgeText}
+                  </Notice>
+                </ul>
+              </div>
+            </>
+          )}
+        </div>
+
+        <Link
+          href="/settings"
+          title="AI & sync settings"
+          className="rounded-xl p-2.5 text-ink transition hover:bg-canvas"
+        >
+          <Settings className="h-6 w-6" strokeWidth={1.6} />
+        </Link>
+
+        <button
+          type="button"
+          onClick={openAuth}
+          title={userEmail ?? 'Connect cloud sync'}
+          className="ml-1 flex h-11 w-11 items-center justify-center rounded-full bg-navy text-lg font-semibold text-white transition hover:bg-navy-hi"
+        >
+          {initial}
+        </button>
+      </div>
+    </header>
+  );
+}
+
+function Notice({
+  icon,
+  title,
+  children,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <li className="flex gap-3 px-4 py-3">
+      <span className="mt-0.5 shrink-0">{icon}</span>
+      <div className="min-w-0 text-muted">
+        <div className="font-semibold text-ink">{title}</div>
+        <div className="text-[13px] leading-snug">{children}</div>
+      </div>
+    </li>
+  );
+}

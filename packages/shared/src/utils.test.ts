@@ -4,7 +4,9 @@ import {
   buildSearchableCaptureText,
   chunkText,
   cosineSimilarity,
+  dateFilterToBounds,
   extractDomain,
+  isTimestampInDateBounds,
 } from './index';
 
 describe('shared utils and schemas', () => {
@@ -54,5 +56,30 @@ describe('shared utils and schemas', () => {
       suggested_notebook: 'Databases',
     });
     expect(parsed.suggested_notebook).toBe('Databases');
+  });
+
+  it('filters timestamps by a particular date or between two dates', () => {
+    const singleBounds = dateFilterToBounds({
+      mode: 'single',
+      date: '2026-12-12',
+      fromDate: '',
+      toDate: '',
+    });
+    const midday = new Date(2026, 11, 12, 14, 30, 0).toISOString();
+    const prevDay = new Date(2026, 11, 11, 23, 59, 0).toISOString();
+    expect(isTimestampInDateBounds(midday, singleBounds)).toBe(true);
+    expect(isTimestampInDateBounds(prevDay, singleBounds)).toBe(false);
+
+    const rangeBounds = dateFilterToBounds({
+      mode: 'range',
+      date: '',
+      fromDate: '2026-12-10',
+      toDate: '2026-12-12',
+    });
+    expect(isTimestampInDateBounds(prevDay, rangeBounds)).toBe(true);
+    expect(isTimestampInDateBounds(midday, rangeBounds)).toBe(true);
+    expect(
+      isTimestampInDateBounds(new Date(2026, 11, 13, 0, 1, 0).toISOString(), rangeBounds)
+    ).toBe(false);
   });
 });

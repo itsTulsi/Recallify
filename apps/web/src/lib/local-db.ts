@@ -2,6 +2,7 @@ import Dexie, { type Table } from 'dexie';
 import {
   buildSearchableCaptureText,
   cosineSimilarity,
+  isTimestampInDateBounds,
   type Capture,
   type Notebook,
   type SearchFilters,
@@ -12,6 +13,7 @@ import {
 export interface LocalCapture extends Capture {
   sync_status: SyncStatus;
   image_data_url?: string | null;
+  image_hash?: string | null;
   local_embedding?: number[] | null;
 }
 
@@ -27,6 +29,10 @@ class RecallifyDexie extends Dexie {
     super('recallify_local_db');
     this.version(1).stores({
       captures: 'id, user_id, notebook_id, type, captured_at, sync_status, *key_concepts',
+      notebooks: 'id, user_id, name, sync_status',
+    });
+    this.version(2).stores({
+      captures: 'id, user_id, notebook_id, type, captured_at, sync_status, image_hash, *key_concepts',
       notebooks: 'id, user_id, name, sync_status',
     });
   }
@@ -116,8 +122,7 @@ export async function searchLocalCaptures(
     if (filters?.notebook_id && item.notebook_id !== filters.notebook_id) continue;
     if (filters?.type && item.type !== filters.type) continue;
     if (filters?.concept && !item.key_concepts.includes(filters.concept)) continue;
-    if (filters?.from_date && item.captured_at < filters.from_date) continue;
-    if (filters?.to_date && item.captured_at > filters.to_date) continue;
+    if (!isTimestampInDateBounds(item.captured_at, filters ?? {})) continue;
 
     const fullText = buildSearchableCaptureText(item).toLowerCase();
     let keywordHits = 0;

@@ -6,9 +6,12 @@ out/
 .env
 .env.local
 .env*.local
+.data/
 *.tsbuildinfo
 .turbo/
 coverage/
 playwright-report/
 test-results/
 apps/extension/dist/
+*.traineddata
+*.zip

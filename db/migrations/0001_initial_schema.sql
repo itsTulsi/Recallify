@@ -1,10 +1,8 @@
--- Recallify Initial Database Schema
--- Requires PostgreSQL 15+ with pgvector extension (standard on Supabase)
+-- Recallify PostgreSQL + pgvector Schema (Docker / Self-Hosted Postgres)
 
 create extension if not exists pgcrypto;
 create extension if not exists vector;
 
--- Enums
 do $$ begin
   create type capture_type as enum ('screenshot', 'highlight', 'webpage', 'note');
 exception
@@ -23,7 +21,6 @@ exception
   when duplicate_object then null;
 end $$;
 
--- Updated-at trigger helper
 create or replace function public.set_updated_at()
 returns trigger
 language plpgsql
@@ -34,14 +31,32 @@ begin
 end;
 $$;
 
+-- Users table for JWT / cookie authentication
+create table if not exists public.users (
+  id uuid primary key default gen_random_uuid(),
+  email text not null unique,
+  password_hash text not null,
+  name text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create unique index if not exists idx_users_email_lower
+  on public.users (lower(email));
+
+drop trigger if exists trg_users_updated_at on public.users;
+create trigger trg_users_updated_at
+  before update on public.users
+  for each row execute function public.set_updated_at();
+
 -- Notebooks table
 create table if not exists public.notebooks (
   id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references auth.users(id) on delete cascade,
+  user_id uuid not null references public.users(id) on delete cascade,
   name text not null,
   description text,
   icon text not null default 'folder',
-  color text not null default '#6366f1',
+  color text not null default '#1a66ff',
   is_ai_generated boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -50,6 +65,7 @@ create table if not exists public.notebooks (
 create unique index if not exists idx_notebooks_user_name_unique
   on public.notebooks (user_id, lower(name));
 
+drop trigger if exists trg_notebooks_updated_at on public.notebooks;
 create trigger trg_notebooks_updated_at
   before update on public.notebooks
   for each row execute function public.set_updated_at();
@@ -57,7 +73,7 @@ create trigger trg_notebooks_updated_at
 -- Captures table
 create table if not exists public.captures (
   id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references auth.users(id) on delete cascade,
+  user_id uuid not null references public.users(id) on delete cascade,
   notebook_id uuid references public.notebooks(id) on delete set null,
   type capture_type not null,
   title text not null default 'Untitled Capture',
@@ -113,10 +129,12 @@ begin
 end;
 $$;
 
+drop trigger if exists trg_captures_search_tsv on public.captures;
 create trigger trg_captures_search_tsv
   before insert or update on public.captures
   for each row execute function public.captures_update_search_tsv();
 
+drop trigger if exists trg_captures_updated_at on public.captures;
 create trigger trg_captures_updated_at
   before update on public.captures
   for each row execute function public.set_updated_at();
@@ -124,7 +142,7 @@ create trigger trg_captures_updated_at
 -- Chunk-level embeddings for long webpages/documents
 create table if not exists public.capture_chunks (
   id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references auth.users(id) on delete cascade,
+  user_id uuid not null references public.users(id) on delete cascade,
   capture_id uuid not null references public.captures(id) on delete cascade,
   chunk_index integer not null,
   content text not null,
@@ -138,45 +156,9 @@ create index if not exists idx_capture_chunks_capture_id
 create index if not exists idx_capture_chunks_embedding_hnsw
   on public.capture_chunks using hnsw (embedding vector_cosine_ops);
 
--- Row-Level Security
-alter table public.notebooks enable row level security;
-alter table public.captures enable row level security;
-alter table public.capture_chunks enable row level security;
-
-create policy "notebooks_owner_all"
-  on public.notebooks for all
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
-
-create policy "captures_owner_all"
-  on public.captures for all
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
-
-create policy "capture_chunks_owner_all"
-  on public.capture_chunks for all
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
-
--- Storage bucket for screenshots
-insert into storage.buckets (id, name, public)
-values ('screenshots', 'screenshots', false)
-on conflict (id) do nothing;
-
-create policy "screenshots_owner_select"
-  on storage.objects for select
-  using (bucket_id = 'screenshots' and (storage.foldername(name))[1] = auth.uid()::text);
-
-create policy "screenshots_owner_insert"
-  on storage.objects for insert
-  with check (bucket_id = 'screenshots' and (storage.foldername(name))[1] = auth.uid()::text);
-
-create policy "screenshots_owner_delete"
-  on storage.objects for delete
-  using (bucket_id = 'screenshots' and (storage.foldername(name))[1] = auth.uid()::text);
-
--- Hybrid semantic + keyword search RPC
+-- Hybrid semantic + keyword search function scoped to p_user_id
 create or replace function public.match_captures(
+  p_user_id uuid,
   query_text text,
   query_embedding vector(768) default null,
   match_count int default 20,
@@ -227,7 +209,7 @@ as $$
       (array_agg(cc.content order by (cc.embedding <=> query_embedding) asc))[1] as best_chunk_text
     from public.capture_chunks cc
     where query_embedding is not null
-      and cc.user_id = auth.uid()
+      and cc.user_id = p_user_id
     group by cc.capture_id
   ),
   scored as (
@@ -248,7 +230,7 @@ as $$
     from public.captures c
     cross join ts_query tq
     left join chunk_scores cs on cs.capture_id = c.id
-    where c.user_id = auth.uid()
+    where c.user_id = p_user_id
       and (filter_notebook_id is null or c.notebook_id = filter_notebook_id)
       and (filter_type is null or c.type = filter_type)
       and (filter_concept is null or filter_concept = any(c.key_concepts))

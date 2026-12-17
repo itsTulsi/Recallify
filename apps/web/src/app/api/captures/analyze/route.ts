@@ -1,3 +1,4 @@
+import { ipv4Fetch } from '@/lib/node-dns';
 import { NextResponse } from 'next/server';
 import { AIOrchestrator } from '@recallify/ai';
 import { CaptureTypeSchema, type AIRuntimeSettings } from '@recallify/shared';
@@ -21,7 +22,7 @@ export async function POST(request: Request) {
     const json = await request.json();
     const parsed = AnalyzeBodySchema.parse(json);
     const settings = getServerAISettings(parsed.aiSettings as Partial<AIRuntimeSettings> | undefined);
-    const orchestrator = new AIOrchestrator(settings);
+    const orchestrator = new AIOrchestrator(settings, { fetchFn: ipv4Fetch });
 
     const result = await orchestrator.processCapture({
       type: parsed.type,

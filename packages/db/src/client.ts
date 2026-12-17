@@ -1,62 +1,41 @@
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { Pool } from 'pg';
 
-export function getSupabaseEnv() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  return { url, anonKey, serviceKey };
+let sharedPool: Pool | null = null;
+
+export function getDatabaseUrl(): string | undefined {
+  return process.env.DATABASE_URL;
 }
 
-export function isSupabaseConfigured(): boolean {
-  const { url, anonKey } = getSupabaseEnv();
-  return Boolean(
-    url &&
-      anonKey &&
-      !url.includes('your-project-id') &&
-      !anonKey.includes('your-supabase-anon-key')
-  );
+export function isDatabaseConfigured(): boolean {
+  const url = getDatabaseUrl();
+  return Boolean(url && url.trim().length > 0 && !url.includes('your-project-id'));
 }
 
-export function createBrowserSupabaseClient(): SupabaseClient {
-  const { url, anonKey } = getSupabaseEnv();
-  if (!url || !anonKey) {
-    throw new Error('Supabase environment variables are not configured.');
+export function getPool(): Pool {
+  if (sharedPool) return sharedPool;
+  const connectionString = getDatabaseUrl();
+  if (!connectionString) {
+    throw new Error('DATABASE_URL is not configured.');
   }
-  return createClient(url, anonKey, {
-    auth: {
-      persistSession: true,
-      autoRefreshToken: true,
-    },
-  });
+  sharedPool = new Pool({ connectionString, max: 10 });
+  return sharedPool;
 }
 
-export function createAuthedSupabaseClient(accessToken: string): SupabaseClient {
-  const { url, anonKey } = getSupabaseEnv();
-  if (!url || !anonKey) {
-    throw new Error('Supabase environment variables are not configured.');
-  }
-  return createClient(url, anonKey, {
-    global: {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-    },
-    auth: {
-      persistSession: false,
-      autoRefreshToken: false,
-    },
-  });
+/**
+ * Formats a numeric vector array into PostgreSQL pgvector literal syntax `[a,b,c]`.
+ */
+export function toSqlVector(embedding: number[] | null | undefined): string | null {
+  if (!embedding || embedding.length === 0) return null;
+  return `[${embedding.join(',')}]`;
 }
 
-export function createServiceSupabaseClient(): SupabaseClient {
-  const { url, serviceKey } = getSupabaseEnv();
-  if (!url || !serviceKey) {
-    throw new Error('Supabase service role key is not configured.');
+export async function checkDatabaseHealth(): Promise<boolean> {
+  if (!isDatabaseConfigured()) return false;
+  try {
+    const pool = getPool();
+    await pool.query('select 1');
+    return true;
+  } catch {
+    return false;
   }
-  return createClient(url, serviceKey, {
-    auth: {
-      persistSession: false,
-      autoRefreshToken: false,
-    },
-  });
 }

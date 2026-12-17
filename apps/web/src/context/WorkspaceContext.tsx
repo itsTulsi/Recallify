@@ -1,0 +1,468 @@
+'use client';
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { useRouter } from 'next/navigation';
+import type { AIHealthStatus, AIRuntimeSettings, CaptureType, Notebook } from '@recallify/shared';
+import { AuthModal } from '@/components/AuthModal';
+import { CaptureComposerModal } from '@/components/CaptureComposerModal';
+import { SearchCommandModal } from '@/components/SearchCommandModal';
+import { localDb, type LocalCapture } from '@/lib/local-db';
+import { NOTEBOOK_PALETTE, notebookColor } from '@/lib/notebook-colors';
+import {
+  createCaptureWithAI,
+  deleteCaptureRecord,
+  ingestExtensionCaptures,
+  loadWorkspaceData,
+  reanalyzeScreenshotCapture,
+  runSemanticSearch,
+  updateCaptureRecord,
+  type CreateCapturePayload,
+  type PreAnalyzedExtensionCapture,
+} from '@/lib/recallify-client';
+import { loadClientAISettings } from '@/lib/settings';
+import { isCaptureQueued, syncPendingCaptures } from '@/lib/sync-engine';
+
+const STAR_KEY = 'recallify:starred';
+
+interface WorkspaceValue {
+  captures: LocalCapture[];
+  notebooks: Notebook[];
+  loading: boolean;
+  accessToken: string | null;
+  userEmail: string | null;
+  isOnline: boolean;
+  syncing: boolean;
+  aiHealth: AIHealthStatus | null;
+  aiBadgeText: string;
+
+  countsByType: Record<string, number>;
+  countsByNotebook: Record<string, number>;
+  topConcepts: string[];
+  pendingSyncCount: number;
+  needsVisionCount: number;
+  notebookColors: Record<string, string>;
+
+  activeCaptureId: string | null;
+  setActiveCaptureId: (id: string | null) => void;
+
+  starred: Set<string>;
+  toggleStar: (id: string) => void;
+
+  refresh: () => Promise<void>;
+  syncNow: () => Promise<void>;
+  saveCapture: (id: string, updates: Partial<LocalCapture>) => Promise<void>;
+  deleteCapture: (id: string) => Promise<void>;
+  reanalyze: (capture: LocalCapture) => Promise<void>;
+  createNotebook: (name: string) => Promise<void>;
+  deleteNotebook: (id: string) => Promise<void>;
+
+  openComposer: (type?: CaptureType) => void;
+  openSearch: () => void;
+  openAuth: () => void;
+  openCapture: (id: string) => void;
+}
+
+const WorkspaceContext = createContext<WorkspaceValue | null>(null);
+
+export function useWorkspace(): WorkspaceValue {
+  const ctx = useContext(WorkspaceContext);
+  if (!ctx) throw new Error('useWorkspace must be used inside <WorkspaceProvider>');
+  return ctx;
+}
+
+export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
+
+  const [captures, setCaptures] = useState<LocalCapture[]>([]);
+  const [notebooks, setNotebooks] = useState<Notebook[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [dbConfigured, setDbConfigured] = useState(false);
+  const [isOnline, setIsOnline] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [aiHealth, setAiHealth] = useState<AIHealthStatus | null>(null);
+  const [clientSettings, setClientSettings] = useState<AIRuntimeSettings | null>(null);
+  const [activeCaptureId, setActiveCaptureId] = useState<string | null>(null);
+  const [starred, setStarred] = useState<Set<string>>(new Set());
+
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [composerType, setComposerType] = useState<CaptureType>('note');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [authOpen, setAuthOpen] = useState(false);
+
+  // Event listeners need the latest token without re-subscribing
+  const tokenRef = useRef<string | null>(null);
+
+  const applyToken = useCallback((token: string | null) => {
+    tokenRef.current = token;
+    setAccessToken(token);
+  }, []);
+
+  const refresh = useCallback(async (token?: string | null) => {
+    const t = token === undefined ? tokenRef.current : token;
+    setLoading(true);
+    try {
+      const data = await loadWorkspaceData(t);
+      setCaptures(data.captures);
+      setNotebooks(data.notebooks);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const refreshHealth = useCallback(async () => {
+    try {
+      const res = await fetch('/api/health', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ai_settings: loadClientAISettings() }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { aiHealth: AIHealthStatus };
+        setAiHealth(data.aiHealth);
+      }
+    } catch {
+      // Offline
+    }
+  }, []);
+
+  const syncNow = useCallback(async () => {
+    setSyncing(true);
+    try {
+      await syncPendingCaptures(tokenRef.current);
+      await refresh();
+    } finally {
+      setSyncing(false);
+    }
+  }, [refresh]);
+
+  useEffect(() => {
+    setIsOnline(typeof navigator !== 'undefined' ? navigator.onLine : true);
+    setClientSettings(loadClientAISettings());
+    try {
+      const raw = window.localStorage.getItem(STAR_KEY);
+      if (raw) setStarred(new Set(JSON.parse(raw) as string[]));
+    } catch {
+      // Ignore unreadable favourites
+    }
+
+    async function init() {
+      let token: string | null = null;
+      try {
+        const res = await fetch('/api/auth/me');
+        if (res.ok) {
+          const data = (await res.json()) as {
+            dbConfigured?: boolean;
+            user?: { email: string } | null;
+            token?: string | null;
+          };
+          setDbConfigured(Boolean(data.dbConfigured));
+          token = data.token ?? null;
+          applyToken(token);
+          setUserEmail(data.user?.email ?? null);
+        }
+      } catch {
+        // Offline
+      }
+      await Promise.all([refresh(token), refreshHealth()]);
+    }
+    init();
+
+    function handleOnline() {
+      setIsOnline(true);
+      refreshHealth();
+      setSyncing(true);
+      syncPendingCaptures(tokenRef.current)
+        .then(() => refresh())
+        .finally(() => setSyncing(false));
+    }
+
+    function handleOffline() {
+      setIsOnline(false);
+    }
+
+    function handleKeyDown(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen(true);
+      }
+    }
+
+    function handleExtensionMessage(event: MessageEvent) {
+      if (event.source !== window) return;
+      if (event.data?.type === 'RECALLIFY_EXTENSION_QUEUE_DATA') {
+        const ready = Array.isArray(event.data.ready)
+          ? (event.data.ready as PreAnalyzedExtensionCapture[])
+          : [];
+        const items = Array.isArray(event.data.items)
+          ? (event.data.items as CreateCapturePayload[])
+          : [];
+        if (ready.length === 0 && items.length === 0) return;
+
+        ingestExtensionCaptures({ ready, items }, tokenRef.current).then((count) => {
+          if (count > 0) refresh();
+        });
+      }
+    }
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('message', handleExtensionMessage);
+    window.postMessage({ type: 'RECALLIFY_PULL_EXTENSION_QUEUE' }, '*');
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('message', handleExtensionMessage);
+    };
+  }, [applyToken, refresh, refreshHealth]);
+
+  /* ---------- derived data ---------- */
+
+  const countsByType = useMemo(() => {
+    const counts: Record<string, number> = {
+      all: captures.length,
+      screenshot: 0,
+      highlight: 0,
+      webpage: 0,
+      note: 0,
+    };
+    for (const c of captures) counts[c.type] = (counts[c.type] ?? 0) + 1;
+    return counts;
+  }, [captures]);
+
+  const countsByNotebook = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const c of captures) {
+      if (c.notebook_id) counts[c.notebook_id] = (counts[c.notebook_id] ?? 0) + 1;
+    }
+    return counts;
+  }, [captures]);
+
+  const topConcepts = useMemo(() => {
+    const freq = new Map<string, number>();
+    for (const c of captures) {
+      for (const concept of c.key_concepts) freq.set(concept, (freq.get(concept) ?? 0) + 1);
+    }
+    return [...freq.entries()].sort((a, b) => b[1] - a[1]).map(([name]) => name);
+  }, [captures]);
+
+  const pendingSyncCount = useMemo(
+    () => captures.filter((c) => isCaptureQueued(c, Boolean(accessToken))).length,
+    [captures, accessToken]
+  );
+
+  const needsVisionCount = useMemo(
+    () => captures.filter((c) => c.needs_visual_analysis).length,
+    [captures]
+  );
+
+  const notebookColors = useMemo(() => {
+    const map: Record<string, string> = {};
+    notebooks.forEach((nb, i) => {
+      map[nb.id] = notebookColor(nb, i);
+    });
+    return map;
+  }, [notebooks]);
+
+  const aiBadgeText = !isOnline
+    ? clientSettings?.enableOfflineLocalAI && aiHealth?.ollamaReachable
+      ? 'Offline · Local Ollama'
+      : 'Offline · Queued for Sync'
+    : aiHealth?.cloudConfigured
+      ? 'Cloud Multimodal AI'
+      : clientSettings?.enableOfflineLocalAI && aiHealth?.ollamaReachable
+        ? 'Local Ollama AI'
+        : 'Local Workspace';
+
+  /* ---------- actions ---------- */
+
+  const toggleStar = useCallback((id: string) => {
+    setStarred((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      try {
+        window.localStorage.setItem(STAR_KEY, JSON.stringify([...next]));
+      } catch {
+        // Storage unavailable; keep in memory only
+      }
+      return next;
+    });
+  }, []);
+
+  const openCapture = useCallback(
+    (id: string) => {
+      setActiveCaptureId(id);
+      router.push(`/?capture=${encodeURIComponent(id)}`);
+    },
+    [router]
+  );
+
+  const handleCreateCapture = useCallback(
+    async (payload: CreateCapturePayload) => {
+      const created = await createCaptureWithAI(payload, tokenRef.current);
+      await refresh();
+      openCapture(created.id);
+    },
+    [openCapture, refresh]
+  );
+
+  const createNotebook = useCallback(
+    async (name: string) => {
+      if (tokenRef.current && isOnline) {
+        const res = await fetch('/api/notebooks', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${tokenRef.current}`,
+          },
+          body: JSON.stringify({ name }),
+        });
+        if (res.ok) {
+          await refresh();
+          return;
+        }
+      }
+
+      const now = new Date().toISOString();
+      const existing = await localDb.notebooks.count();
+      await localDb.notebooks.put({
+        id: crypto.randomUUID(),
+        user_id: 'local-user',
+        name,
+        description: null,
+        icon: 'folder',
+        color: NOTEBOOK_PALETTE[existing % NOTEBOOK_PALETTE.length]!,
+        is_ai_generated: false,
+        created_at: now,
+        updated_at: now,
+        sync_status: 'pending_upload',
+      });
+      await refresh();
+    },
+    [isOnline, refresh]
+  );
+
+  const deleteNotebook = useCallback(
+    async (id: string) => {
+      await localDb.notebooks.delete(id);
+      if (tokenRef.current && isOnline) {
+        await fetch(`/api/notebooks?id=${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${tokenRef.current}` },
+        }).catch(() => undefined);
+      }
+      await refresh();
+    },
+    [isOnline, refresh]
+  );
+
+  const saveCapture = useCallback(
+    async (id: string, updates: Partial<LocalCapture>) => {
+      await updateCaptureRecord(id, updates, tokenRef.current);
+      await refresh();
+    },
+    [refresh]
+  );
+
+  const deleteCapture = useCallback(
+    async (id: string) => {
+      await deleteCaptureRecord(id, tokenRef.current);
+      setActiveCaptureId(null);
+      await refresh();
+    },
+    [refresh]
+  );
+
+  const reanalyze = useCallback(
+    async (capture: LocalCapture) => {
+      const updated = await reanalyzeScreenshotCapture(capture, tokenRef.current);
+      await refresh();
+      setActiveCaptureId(updated.id);
+    },
+    [refresh]
+  );
+
+  const value: WorkspaceValue = {
+    captures,
+    notebooks,
+    loading,
+    accessToken,
+    userEmail,
+    isOnline,
+    syncing,
+    aiHealth,
+    aiBadgeText,
+    countsByType,
+    countsByNotebook,
+    topConcepts,
+    pendingSyncCount,
+    needsVisionCount,
+    notebookColors,
+    activeCaptureId,
+    setActiveCaptureId,
+    starred,
+    toggleStar,
+    refresh: () => refresh(),
+    syncNow,
+    saveCapture,
+    deleteCapture,
+    reanalyze,
+    createNotebook,
+    deleteNotebook,
+    openComposer: (type = 'note') => {
+      setComposerType(type);
+      setComposerOpen(true);
+    },
+    openSearch: () => setSearchOpen(true),
+    openAuth: () => setAuthOpen(true),
+    openCapture,
+  };
+
+  return (
+    <WorkspaceContext.Provider value={value}>
+      {children}
+
+      <CaptureComposerModal
+        open={composerOpen}
+        initialType={composerType}
+        notebooks={notebooks}
+        onClose={() => setComposerOpen(false)}
+        onSubmit={handleCreateCapture}
+      />
+
+      <SearchCommandModal
+        open={searchOpen}
+        notebooks={notebooks}
+        onClose={() => setSearchOpen(false)}
+        onSearch={(q, f) => runSemanticSearch(q, f, tokenRef.current)}
+        onSelectCapture={(c) => openCapture(c.id)}
+      />
+
+      <AuthModal
+        open={authOpen}
+        dbConfigured={dbConfigured}
+        userEmail={userEmail}
+        accessToken={accessToken}
+        onClose={() => setAuthOpen(false)}
+        onAuthChanged={(token, email) => {
+          applyToken(token);
+          setUserEmail(email);
+          refresh(token);
+        }}
+      />
+    </WorkspaceContext.Provider>
+  );
+}

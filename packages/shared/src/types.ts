@@ -68,6 +68,13 @@ export interface SearchFilters {
   limit?: number;
 }
 
+export interface DateFilterValue {
+  mode: 'all' | 'single' | 'range';
+  date: string;
+  fromDate: string;
+  toDate: string;
+}
+
 export interface SearchResult {
   capture: Capture;
   score: number;
@@ -83,6 +90,8 @@ export interface AIRuntimeSettings {
   ollamaVisionModel: string;
   ollamaTextModel: string;
   ollamaEmbedModel: string;
+  enableOfflineLocalAI?: boolean;
+  autoUpgradeOnReconnect?: boolean;
   preferOffline?: boolean;
 }
 

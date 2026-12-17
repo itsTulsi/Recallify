@@ -15,27 +15,44 @@ export function buildAnalysisPrompt(input: AnalysisPromptInput): string {
       ? input.existingNotebooks.join(', ')
       : 'General, Engineering, Research, Design, Productivity';
 
+  const formattingAndTroubleshootingRules = `
+EXPLANATION, LATEX & ERROR-FIX REQUIREMENTS:
+- Write clear, well-structured Markdown in "summary" (and "visual_explanation" for images):
+  - Start with a crisp 1-2 sentence overview, followed by bulleted key insights or step-by-step explanation when helpful.
+  - Whenever math, formulas, equations, algorithms, complexity bounds, or scientific notation appear, format them in valid LaTeX:
+    - Inline math: $E = mc^2$ or $O(n \\log n)$
+    - Block equations on their own line:
+      $$
+      \\text{Attention}(Q, K, V) = \\text{softmax}\\left(\\frac{QK^T}{\\sqrt{d_k}}\\right)V
+      $$
+  - IMPORTANT: Since you are returning JSON, escape every backslash inside JSON strings (e.g., write "\\\\frac" in JSON so it decodes to "\\frac").
+- ERROR & TROUBLESHOOTING DETECTION:
+  - If the content or image contains ANY error message, exception, stack trace, compiler/runtime failure, HTTP error, broken config, or bug, include a dedicated Markdown section:
+    "### Troubleshooting & Fix Suggestions"
+    explaining the likely root cause and giving concrete, actionable steps, code snippets, or commands to fix it.`;
+
   const imageInstructions = input.hasImage
     ? `
 IMAGE UNDERSTANDING REQUIREMENTS (CRITICAL):
-- Do NOT limit yourself to OCR text extraction. Carefully study the entire image: diagrams, architecture flows, charts/graphs, UI screens, code editors, tables, equations, or scenes.
-- In "visual_explanation", write a clear 2-5 sentence explanation of what the image depicts, how visual elements relate to each other, and the key insight/takeaway someone revisiting this memory needs to know.
+- Do NOT limit yourself to OCR text extraction. Carefully study the entire image: diagrams, architecture flows, charts/graphs, UI screens, code editors, terminal output, tables, handwritten/typeset equations, or scenes.
+- In "visual_explanation", write a thorough, structured Markdown explanation of what the image depicts, how components relate, any formulas/equations rendered in LaTeX ($...$ / $$...$$), and if the image shows an error or bug, include "### Troubleshooting & Fix Suggestions" with concrete steps to resolve it.
 - In "ocr_text", transcribe any visible text, labels, headings, error messages, or code verbatim. If there is no readable text in the image, set "ocr_text" to null.`
     : `
 - Set "visual_explanation" to null and "ocr_text" to null (unless raw text is already supplied separately).`;
 
   const truncatedText = (input.textContent ?? '').trim().slice(0, 14000);
 
-  return `You are Recallify, an expert personal knowledge management AI assistant.
+  return `You are Recallify, an expert personal knowledge management and technical tutor AI assistant.
 Analyze the captured item below and return ONLY valid JSON matching this exact schema:
 {
   "title": "Concise descriptive title (max 100 chars)",
-  "summary": "Clear 2-4 sentence summary capturing the essential information and takeaway",
-  "visual_explanation": "Detailed explanation of image contents, diagrams, charts, UI, or scene (or null if no image)",
+  "summary": "Rich Markdown explanation with overview, key takeaways, LaTeX math ($...$ / $$...$$) where relevant, and '### Troubleshooting & Fix Suggestions' if any error or issue is present",
+  "visual_explanation": "Thorough Markdown + LaTeX explanation of image contents, diagrams, charts, UI, equations, and error fix suggestions (or null if no image)",
   "ocr_text": "Verbatim readable text extracted from the image (or null)",
   "key_concepts": ["3 to 8 specific topic/concept tags"],
   "suggested_notebook": "Best matching notebook name from existing notebooks, or a concise new 1-3 word notebook name if none fit"
 }
+${formattingAndTroubleshootingRules}
 ${imageInstructions}
 
 Existing user notebooks: [${notebooksList}]
@@ -51,9 +68,33 @@ ${truncatedText || '(No text body provided)'}
 `;
 }
 
+const LATEX_ESCAPE_COLLISION =
+  /^(?:frac|forall|flat|beta|binom|bar|big|right|rho|rangle|theta|text|times|tau|tilde|to(?![a-z])|nabla|neq|nu|not(?![a-z]))/;
+
+function repairLatexJsonEscapes(jsonSlice: string): string {
+  // Preserve valid \\ pairs while escaping unescaped LaTeX backslashes
+  return jsonSlice.replace(/\\\\|\\(?![\\"])/g, (match, offset: number, full: string) => {
+    if (match === '\\\\') return match;
+    const rest = full.slice(offset + 1);
+    if (/^[bfnrtu]/.test(rest)) {
+      return LATEX_ESCAPE_COLLISION.test(rest) ? '\\\\' : match;
+    }
+    return '\\\\';
+  });
+}
+
+function parseJsonTolerant(jsonSlice: string): Record<string, unknown> {
+  const repaired = repairLatexJsonEscapes(jsonSlice);
+  try {
+    return JSON.parse(repaired) as Record<string, unknown>;
+  } catch {
+    return JSON.parse(jsonSlice) as Record<string, unknown>;
+  }
+}
+
 /**
  * Extracts and validates AIAnalysisResult JSON from an LLM response,
- * tolerating markdown code fences or surrounding prose.
+ * tolerating markdown code fences, surrounding prose, and unescaped LaTeX backslashes.
  */
 export function parseAIAnalysisResponse(rawText: string): AIAnalysisResult {
   const trimmed = rawText.trim();
@@ -67,7 +108,7 @@ export function parseAIAnalysisResponse(rawText: string): AIAnalysisResult {
       ? candidate.slice(firstBrace, lastBrace + 1)
       : candidate;
 
-  const parsed = JSON.parse(jsonSlice) as Record<string, unknown>;
+  const parsed = parseJsonTolerant(jsonSlice);
   return AIAnalysisResultSchema.parse({
     title: parsed.title ?? 'Untitled Capture',
     summary: parsed.summary ?? 'Captured knowledge item.',

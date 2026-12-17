@@ -1,0 +1,22 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: recallify-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-recallify}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-recallify_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-recallify}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - recallify_pgdata:/var/lib/postgresql/data
+      - ./db/migrations/0001_initial_schema.sql:/docker-entrypoint-initdb.d/0001_initial_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-recallify} -d ${POSTGRES_DB:-recallify}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  recallify_pgdata:
