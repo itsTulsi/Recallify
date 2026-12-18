@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Recallify Snipping Overlay</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #0a0c14;
+        user-select: none;
+        cursor: crosshair;
+        font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      }
+
+      #canvas {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+      }
+
+      #toolbar {
+        position: fixed;
+        top: 16px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 10;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 7px 12px;
+        border-radius: 999px;
+        background: rgba(14, 27, 52, 0.92);
+        border: 1px solid rgba(96, 165, 250, 0.45);
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+        color: #f8fafc;
+        font-size: 12px;
+        cursor: default;
+      }
+
+      .mode-btn {
+        border: 1px solid rgba(148, 163, 184, 0.3);
+        background: transparent;
+        color: #cbd5e1;
+        border-radius: 999px;
+        padding: 4px 10px;
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+
+      .mode-btn.active {
+        background: #2f6feb;
+        border-color: #2f6feb;
+        color: #ffffff;
+      }
+
+      .hint {
+        color: #cbd5e1;
+        padding: 0 4px;
+      }
+
+      .cancel-btn {
+        border: none;
+        background: rgba(239, 68, 68, 0.2);
+        color: #fecaca;
+        border-radius: 999px;
+        padding: 4px 10px;
+        font-size: 12px;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="canvas"></canvas>
+    <div id="toolbar">
+      <button id="btn-region" class="mode-btn" type="button">Rectangle</button>
+      <button id="btn-freeform" class="mode-btn" type="button">Freeform</button>
+      <span id="hint-text" class="hint">Drag to select · Release to capture</span>
+      <button id="btn-cancel" class="cancel-btn" type="button">Esc</button>
+    </div>
+
+    <script>
+      const canvas = document.getElementById('canvas');
+      const ctx = canvas.getContext('2d');
+      const btnRegion = document.getElementById('btn-region');
+      const btnFreeform = document.getElementById('btn-freeform');
+      const hintText = document.getElementById('hint-text');
+      const btnCancel = document.getElementById('btn-cancel');
+
+      let mode = 'region';
+      let viewW = window.innerWidth;
+      let viewH = window.innerHeight;
+      let scaleX = 1;
+      let scaleY = 1;
+      const screenImg = new Image();
+      let imageReady = false;
+
+      let dragging = false;
+      let startPt = null;
+      let endPt = null;
+      let freeformPts = [];
+
+      function updateToolbar() {
+        btnRegion.classList.toggle('active', mode === 'region');
+        btnFreeform.classList.toggle('active', mode === 'freeform');
+        hintText.textContent =
+          mode === 'freeform'
+            ? 'Draw freeform shape · Release to close & crop'
+            : 'Drag rectangle · Release to crop';
+      }
+
+      btnRegion.addEventListener('click', (e) => {
+        e.stopPropagation();
+        mode = 'region';
+        updateToolbar();
+        render();
+      });
+      btnFreeform.addEventListener('click', (e) => {
+        e.stopPropagation();
+        mode = 'freeform';
+        updateToolbar();
+        render();
+      });
+      btnCancel.addEventListener('click', (e) => {
+        e.stopPropagation();
+        window.recallifyOverlay.cancel();
+      });
+
+      function render() {
+        if (!ctx || !imageReady) return;
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = Math.max(1, Math.round(viewW * dpr));
+        canvas.height = Math.max(1, Math.round(viewH * dpr));
+
+        ctx.save();
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        // Draw crisp frozen desktop screenshot
+        ctx.drawImage(screenImg, 0, 0, viewW, viewH);
+
+        // Darken unselected background
+        ctx.fillStyle = 'rgba(10, 12, 20, 0.5)';
+        ctx.fillRect(0, 0, viewW, viewH);
+
+        if (mode === 'region' && startPt && endPt) {
+          const rx = Math.min(startPt.x, endPt.x);
+          const ry = Math.min(startPt.y, endPt.y);
+          const rw = Math.abs(endPt.x - startPt.x);
+          const rh = Math.abs(endPt.y - startPt.y);
+
+          if (rw > 1 && rh > 1) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(rx, ry, rw, rh);
+            ctx.clip();
+            ctx.drawImage(screenImg, 0, 0, viewW, viewH);
+            ctx.restore();
+
+            ctx.strokeStyle = '#2F6FEB';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(rx, ry, rw, rh);
+          }
+        } else if (mode === 'freeform' && freeformPts.length >= 2) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(freeformPts[0].x, freeformPts[0].y);
+          for (let i = 1; i < freeformPts.length; i++) {
+            ctx.lineTo(freeformPts[i].x, freeformPts[i].y);
+          }
+          ctx.closePath();
+          ctx.clip();
+          ctx.drawImage(screenImg, 0, 0, viewW, viewH);
+          ctx.restore();
+
+          // Drawn stroke
+          ctx.beginPath();
+          ctx.moveTo(freeformPts[0].x, freeformPts[0].y);
+          for (let i = 1; i < freeformPts.length; i++) {
+            ctx.lineTo(freeformPts[i].x, freeformPts[i].y);
+          }
+          ctx.strokeStyle = '#2F6FEB';
+          ctx.lineWidth = 2.5;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.stroke();
+
+          // Dashed line connecting end back to start
+          const first = freeformPts[0];
+          const last = freeformPts[freeformPts.length - 1];
+          ctx.save();
+          ctx.setLineDash([6, 5]);
+          ctx.beginPath();
+          ctx.moveTo(last.x, last.y);
+          ctx.lineTo(first.x, first.y);
+          ctx.strokeStyle = '#93C5FD';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.restore();
+
+          ctx.beginPath();
+          ctx.arc(first.x, first.y, 4.5, 0, Math.PI * 2);
+          ctx.fillStyle = '#2F6FEB';
+          ctx.fill();
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      function finishRegionCrop() {
+        if (!startPt || !endPt || !imageReady) {
+          window.recallifyOverlay.cancel();
+          return;
+        }
+        const rx = Math.min(startPt.x, endPt.x);
+        const ry = Math.min(startPt.y, endPt.y);
+        const rw = Math.abs(endPt.x - startPt.x);
+        const rh = Math.abs(endPt.y - startPt.y);
+        if (rw < 12 || rh < 12) {
+          window.recallifyOverlay.cancel();
+          return;
+        }
+
+        const sx = Math.max(0, Math.round(rx * scaleX));
+        const sy = Math.max(0, Math.round(ry * scaleY));
+        const sw = Math.max(1, Math.min(screenImg.naturalWidth - sx, Math.round(rw * scaleX)));
+        const sh = Math.max(1, Math.min(screenImg.naturalHeight - sy, Math.round(rh * scaleY)));
+
+        const out = document.createElement('canvas');
+        out.width = sw;
+        out.height = sh;
+        const octx = out.getContext('2d');
+        octx.drawImage(screenImg, sx, sy, sw, sh, 0, 0, sw, sh);
+        window.recallifyOverlay.complete(out.toDataURL('image/png'));
+      }
+
+      function finishFreeformCrop() {
+        if (freeformPts.length < 3 || !imageReady) {
+          window.recallifyOverlay.cancel();
+          return;
+        }
+
+        let minX = Infinity,
+          minY = Infinity,
+          maxX = -Infinity,
+          maxY = -Infinity;
+        for (const p of freeformPts) {
+          if (p.x < minX) minX = p.x;
+          if (p.y < minY) minY = p.y;
+          if (p.x > maxX) maxX = p.x;
+          if (p.y > maxY) maxY = p.y;
+        }
+        const rw = maxX - minX;
+        const rh = maxY - minY;
+        if (rw < 12 || rh < 12) {
+          window.recallifyOverlay.cancel();
+          return;
+        }
+
+        const sx = Math.max(0, Math.round(minX * scaleX));
+        const sy = Math.max(0, Math.round(minY * scaleY));
+        const sw = Math.max(1, Math.min(screenImg.naturalWidth - sx, Math.round(rw * scaleX)));
+        const sh = Math.max(1, Math.min(screenImg.naturalHeight - sy, Math.round(rh * scaleY)));
+
+        const out = document.createElement('canvas');
+        out.width = sw;
+        out.height = sh;
+        const octx = out.getContext('2d');
+        octx.save();
+        octx.beginPath();
+        freeformPts.forEach((p, idx) => {
+          const px = p.x * scaleX - sx;
+          const py = p.y * scaleY - sy;
+          if (idx === 0) octx.moveTo(px, py);
+          else octx.lineTo(px, py);
+        });
+        octx.closePath();
+        octx.clip();
+        octx.drawImage(screenImg, sx, sy, sw, sh, 0, 0, sw, sh);
+        octx.restore();
+
+        window.recallifyOverlay.complete(out.toDataURL('image/png'));
+      }
+
+      canvas.addEventListener('mousedown', (e) => {
+        if (e.button !== 0 || !imageReady) return;
+        dragging = true;
+        if (mode === 'region') {
+          startPt = { x: e.clientX, y: e.clientY };
+          endPt = { x: e.clientX, y: e.clientY };
+        } else {
+          freeformPts = [{ x: e.clientX, y: e.clientY }];
+        }
+        render();
+      });
+
+      window.addEventListener('mousemove', (e) => {
+        if (!dragging) return;
+        if (mode === 'region') {
+          endPt = { x: e.clientX, y: e.clientY };
+          render();
+        } else {
+          const last = freeformPts[freeformPts.length - 1];
+          if (!last || Math.hypot(e.clientX - last.x, e.clientY - last.y) >= 2) {
+            freeformPts.push({ x: e.clientX, y: e.clientY });
+            render();
+          }
+        }
+      });
+
+      window.addEventListener('mouseup', (e) => {
+        if (!dragging) return;
+        dragging = false;
+        if (mode === 'region') {
+          endPt = { x: e.clientX, y: e.clientY };
+          finishRegionCrop();
+        } else {
+          const last = freeformPts[freeformPts.length - 1];
+          if (!last || last.x !== e.clientX || last.y !== e.clientY) {
+            freeformPts.push({ x: e.clientX, y: e.clientY });
+          }
+          finishFreeformCrop();
+        }
+      });
+
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          window.recallifyOverlay.cancel();
+        }
+      });
+
+      window.recallifyOverlay.onInit((data) => {
+        mode = data.mode || 'region';
+        viewW = data.width || window.innerWidth;
+        viewH = data.height || window.innerHeight;
+        updateToolbar();
+        screenImg.onload = () => {
+          scaleX = screenImg.naturalWidth / viewW;
+          scaleY = screenImg.naturalHeight / viewH;
+          imageReady = true;
+          render();
+        };
+        screenImg.src = data.imageDataUrl;
+      });
+    </script>
+  </body>
+</html>

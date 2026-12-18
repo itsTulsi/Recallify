@@ -1,22 +1,31 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import {
   Bell,
+  Camera,
   Check,
   Cloud,
   CloudOff,
   CloudUpload,
+  Crop,
   Eye,
+  Lasso,
   Loader2,
   Menu,
+  Monitor,
   Search,
   Settings,
   Sparkles,
   WifiOff,
 } from 'lucide-react';
+
+interface DesktopBridge {
+  isDesktop: boolean;
+  captureScreen: (mode: 'full' | 'region' | 'freeform') => Promise<{ status: string }>;
+}
 
 export function TopBar({ onOpenMenu }: { onOpenMenu: () => void }) {
   const {
@@ -31,6 +40,15 @@ export function TopBar({ onOpenMenu }: { onOpenMenu: () => void }) {
     syncNow,
   } = useWorkspace();
   const [bellOpen, setBellOpen] = useState(false);
+  const [snipOpen, setSnipOpen] = useState(false);
+  const [desktopBridge, setDesktopBridge] = useState<DesktopBridge | null>(null);
+
+  useEffect(() => {
+    const win = window as unknown as { recallifyDesktop?: DesktopBridge };
+    if (win.recallifyDesktop?.isDesktop) {
+      setDesktopBridge(win.recallifyDesktop);
+    }
+  }, []);
 
   const initial = (userEmail?.[0] ?? 'L').toUpperCase();
   const alerts = !isOnline || pendingSyncCount > 0 || needsVisionCount > 0;
@@ -62,6 +80,75 @@ export function TopBar({ onOpenMenu }: { onOpenMenu: () => void }) {
       </div>
 
       <div className="flex items-center gap-1 md:gap-3">
+        {desktopBridge && (
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setSnipOpen((v) => !v)}
+              title="Capture any Windows screen, region, or freeform shape"
+              className="flex items-center gap-1.5 rounded-xl border border-line bg-canvas px-3 py-2 text-sm font-medium text-ink transition hover:border-accent"
+            >
+              <Camera className="h-4 w-4 text-accent" />
+              <span className="hidden sm:inline">Capture Screen</span>
+            </button>
+
+            {snipOpen && (
+              <>
+                <button
+                  type="button"
+                  aria-label="Close capture menu"
+                  className="fixed inset-0 z-30 cursor-default"
+                  onClick={() => setSnipOpen(false)}
+                />
+                <div className="absolute right-0 top-full z-40 mt-2 w-64 overflow-hidden rounded-2xl border border-line bg-white p-1.5 shadow-xl">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSnipOpen(false);
+                      void desktopBridge.captureScreen('full');
+                    }}
+                    className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm text-ink hover:bg-canvas"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Monitor className="h-4 w-4 text-accent" />
+                      Full Screen
+                    </span>
+                    <kbd className="text-[11px] text-muted">Ctrl+Shift+S</kbd>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSnipOpen(false);
+                      void desktopBridge.captureScreen('region');
+                    }}
+                    className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm text-ink hover:bg-canvas"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Crop className="h-4 w-4 text-accent" />
+                      Crop Region
+                    </span>
+                    <kbd className="text-[11px] text-muted">Ctrl+Shift+A</kbd>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSnipOpen(false);
+                      void desktopBridge.captureScreen('freeform');
+                    }}
+                    className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm text-ink hover:bg-canvas"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Lasso className="h-4 w-4 text-accent" />
+                      Freeform Crop
+                    </span>
+                    <kbd className="text-[11px] text-muted">Ctrl+Shift+F</kbd>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
         {/* Sync state */}
         <button
           type="button"

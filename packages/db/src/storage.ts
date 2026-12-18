@@ -1,8 +1,15 @@
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 
 export function getScreenshotStorageDir(): string {
-  return path.resolve(process.cwd(), process.env.SCREENSHOT_STORAGE_DIR || '.data/screenshots');
+  if (process.env.SCREENSHOT_STORAGE_DIR) {
+    return path.resolve(process.cwd(), process.env.SCREENSHOT_STORAGE_DIR);
+  }
+  if (process.env.VERCEL) {
+    return path.join(os.tmpdir(), 'recallify-screenshots');
+  }
+  return path.resolve(process.cwd(), '.data/screenshots');
 }
 
 function resolveSafePath(relativePath: string): string {

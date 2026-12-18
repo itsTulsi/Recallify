@@ -1,0 +1,81 @@
+{
+  "name": "@recallify/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Recallify Windows desktop app with system-wide hotkeys and rectangular/freeform screen capture",
+  "main": "dist/main.js",
+  "author": "Recallify",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build:code": "tsc && node scripts/copy-assets.mjs",
+    "build:web": "node scripts/build-web.mjs",
+    "build": "npm run build:code && npm run build:web",
+    "start": "npm run build:code && electron .",
+    "dist:win": "npm run build && electron-builder --win --x64",
+    "pack:dir": "npm run build && electron-builder --win --x64 --dir"
+  },
+  "devDependencies": {
+    "@recallify/shared": "*",
+    "@types/node": "^22.13.10",
+    "electron": "35.7.5",
+    "electron-builder": "^25.1.8",
+    "typescript": "^5.8.2"
+  },
+  "build": {
+    "appId": "com.recallify.desktop",
+    "productName": "Recallify",
+    "electronVersion": "35.7.5",
+    "npmRebuild": false,
+    "asar": true,
+    "asarUnpack": [
+      "assets/**/*"
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "assets"
+    },
+    "files": [
+      "dist/**/*",
+      "assets/**/*",
+      "package.json",
+      "!node_modules/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/web-standalone",
+        "to": "web-standalone",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "signAndEditExecutable": false,
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "portable": {
+      "artifactName": "Recallify-${version}-${arch}-Portable.${ext}"
+    },
+    "nsis": {
+      "artifactName": "Recallify-${version}-${arch}-Setup.${ext}",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  }
+}

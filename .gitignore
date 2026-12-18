@@ -13,5 +13,8 @@ coverage/
 playwright-report/
 test-results/
 apps/extension/dist/
+apps/desktop/dist/
+apps/desktop/resources/
+apps/desktop/release/
 *.traineddata
 *.zip

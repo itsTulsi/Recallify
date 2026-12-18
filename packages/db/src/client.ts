@@ -17,7 +17,13 @@ export function getPool(): Pool {
   if (!connectionString) {
     throw new Error('DATABASE_URL is not configured.');
   }
-  sharedPool = new Pool({ connectionString, max: 10 });
+  const isLocal = /localhost|127\.0\.0\.1/.test(connectionString);
+  const useSsl = !isLocal && process.env.PGSSL !== 'disable';
+  sharedPool = new Pool({
+    connectionString,
+    max: 10,
+    ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
+  });
   return sharedPool;
 }
 
