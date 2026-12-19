@@ -1,4 +1,6 @@
 import '@/lib/node-dns';
+import http from 'node:http';
+import https from 'node:https';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 
@@ -15,6 +17,81 @@ const IMAGE_EXT_MIME: Record<string, string> = {
   '.gif': 'image/gif',
   '.bmp': 'image/bmp',
 };
+
+function nodeFetchWithRedirects(
+  targetUrl: string,
+  headers: Record<string, string>,
+  redirectsLeft = 5
+): Promise<{ status: number; contentType: string; buffer: Buffer }> {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(targetUrl);
+    const transport = parsed.protocol === 'https:' ? https : http;
+    const req = transport.request(
+      parsed,
+      { method: 'GET', headers, timeout: 15000 },
+      (res) => {
+        const status = res.statusCode ?? 200;
+        const location = res.headers.location;
+        if ([301, 302, 303, 307, 308].includes(status) && location && redirectsLeft > 0) {
+          res.resume();
+          const nextUrl = new URL(location, parsed).toString();
+          nodeFetchWithRedirects(nextUrl, headers, redirectsLeft - 1).then(resolve, reject);
+          return;
+        }
+        const chunks: Buffer[] = [];
+        let total = 0;
+        res.on('data', (chunk: Buffer) => {
+          total += chunk.length;
+          if (total > MAX_IMAGE_BYTES + 1024 * 1024) {
+            req.destroy(new Error('Response exceeds maximum allowed size (12 MB).'));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on('end', () => {
+          const ct = res.headers['content-type'];
+          resolve({
+            status,
+            contentType: Array.isArray(ct) ? ct[0] ?? '' : ct ?? '',
+            buffer: Buffer.concat(chunks),
+          });
+        });
+      }
+    );
+    req.on('timeout', () => req.destroy(new Error('Request timed out while fetching URL.')));
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+async function fetchExternalUrl(url: string): Promise<{
+  status: number;
+  contentType: string;
+  buffer: Buffer;
+}> {
+  const headers: Record<string, string> = {
+    'User-Agent':
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    Accept:
+      'image/png,image/jpeg,image/webp,image/gif,text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8',
+  };
+
+  try {
+    const res = await fetch(url, {
+      headers,
+      redirect: 'follow',
+      signal: AbortSignal.timeout(15000),
+    });
+    return {
+      status: res.status,
+      contentType: res.headers.get('content-type') ?? '',
+      buffer: Buffer.from(await res.arrayBuffer()),
+    };
+  } catch {
+    // Fallback to node:http/https when undici encounters CDN/TLS socket resets (e.g. UND_ERR_SOCKET)
+    return nodeFetchWithRedirects(url, headers);
+  }
+}
 
 function inferImageMime(urlStr: string, contentType: string): string | null {
   const ct = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
@@ -87,25 +164,20 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Only HTTP/HTTPS URLs are supported.' }, { status: 400 });
     }
 
-    const res = await fetch(url, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; RecallifyBot/1.0; +https://recallify-virid.vercel.app)',
-        Accept: 'image/png,image/jpeg,image/webp,image/gif,text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8',
-      },
-    });
+    const res = await fetchExternalUrl(url);
 
-    if (!res.ok) {
+    if (res.status < 200 || res.status >= 400) {
       return NextResponse.json(
         { error: `Failed to fetch URL (${res.status})` },
         { status: 400 }
       );
     }
 
-    const contentType = res.headers.get('content-type') ?? '';
+    const contentType = res.contentType;
     const imageMime = inferImageMime(url, contentType);
 
     if (imageMime) {
-      const buf = Buffer.from(await res.arrayBuffer());
+      const buf = res.buffer;
       if (buf.byteLength === 0) {
         return NextResponse.json({ error: 'Fetched image was empty.' }, { status: 400 });
       }
@@ -139,7 +211,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const html = await res.text();
+    const html = res.buffer.toString('utf8');
     const extracted = stripHtmlToText(html);
     return NextResponse.json({
       kind: 'webpage' as const,
