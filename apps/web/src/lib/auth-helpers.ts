@@ -1,4 +1,4 @@
-import { isDatabaseConfigured, verifyAuthToken } from '@recallify/db';
+import { ensureDatabaseSchema, isDatabaseConfigured, verifyAuthToken } from '@recallify/db';
 import type { NextResponse } from 'next/server';
 
 export const SESSION_COOKIE_NAME = 'recallify_session';
@@ -42,6 +42,7 @@ export async function getAuthContext(request: Request): Promise<AuthContext | nu
   const payload = await verifyAuthToken(token);
   if (!payload) return null;
 
+  await ensureDatabaseSchema();
   return { userId: payload.userId, email: payload.email, token };
 }
 

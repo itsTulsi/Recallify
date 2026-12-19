@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { isDatabaseConfigured, registerUser } from '@recallify/db';
+import { ensureDatabaseSchema, isDatabaseConfigured, registerUser } from '@recallify/db';
 import { z } from 'zod';
 import { attachSessionCookie } from '@/lib/auth-helpers';
 
@@ -18,6 +18,7 @@ export async function POST(request: Request) {
   }
 
   try {
+    await ensureDatabaseSchema();
     const body = await request.json();
     const input = RegisterSchema.parse(body);
     const { user, token } = await registerUser(input);

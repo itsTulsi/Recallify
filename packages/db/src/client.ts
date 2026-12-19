@@ -1,6 +1,8 @@
 import { Pool } from 'pg';
+import { INITIAL_SCHEMA_SQL } from './schema';
 
 let sharedPool: Pool | null = null;
+let schemaReadyPromise: Promise<void> | null = null;
 
 export function getDatabaseUrl(): string | undefined {
   return process.env.DATABASE_URL || process.env.POSTGRES_URL;
@@ -11,20 +13,67 @@ export function isDatabaseConfigured(): boolean {
   return Boolean(url && url.trim().length > 0 && !url.includes('your-project-id'));
 }
 
+function createPoolForUrl(connectionString: string, max = 10): Pool {
+  const isLocal = /localhost|127\.0\.0\.1/.test(connectionString);
+  const useSsl = !isLocal && process.env.PGSSL !== 'disable';
+  return new Pool({
+    connectionString,
+    max,
+    ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
+  });
+}
+
 export function getPool(): Pool {
   if (sharedPool) return sharedPool;
   const connectionString = getDatabaseUrl();
   if (!connectionString) {
     throw new Error('DATABASE_URL is not configured.');
   }
-  const isLocal = /localhost|127\.0\.0\.1/.test(connectionString);
-  const useSsl = !isLocal && process.env.PGSSL !== 'disable';
-  sharedPool = new Pool({
-    connectionString,
-    max: 10,
-    ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
-  });
+  sharedPool = createPoolForUrl(connectionString, 10);
   return sharedPool;
+}
+
+/**
+ * Ensures the PostgreSQL tables, pgvector extension, triggers, and match_captures RPC exist.
+ * Safe and idempotent on cold starts for newly provisioned Neon/Postgres databases.
+ */
+export async function ensureDatabaseSchema(): Promise<void> {
+  if (!isDatabaseConfigured()) return;
+  if (!schemaReadyPromise) {
+    schemaReadyPromise = (async () => {
+      const ddlUrl =
+        process.env.DATABASE_URL_UNPOOLED ||
+        process.env.POSTGRES_URL_NON_POOLING ||
+        getDatabaseUrl()!;
+      const pool = ddlUrl === getDatabaseUrl() ? getPool() : createPoolForUrl(ddlUrl, 1);
+      const shouldEndPool = pool !== getPool();
+      try {
+        const check = await pool.query<{
+          users_tbl: string | null;
+          captures_tbl: string | null;
+          match_fn: string | null;
+        }>(
+          `select
+             to_regclass('public.users')::text as users_tbl,
+             to_regclass('public.captures')::text as captures_tbl,
+             to_regproc('public.match_captures')::text as match_fn`
+        );
+        const row = check.rows[0];
+        if (row?.users_tbl && row.captures_tbl && row.match_fn) {
+          return;
+        }
+        await pool.query(INITIAL_SCHEMA_SQL);
+      } catch (err) {
+        schemaReadyPromise = null;
+        throw err;
+      } finally {
+        if (shouldEndPool) {
+          await pool.end().catch(() => undefined);
+        }
+      }
+    })();
+  }
+  return schemaReadyPromise;
 }
 
 /**
@@ -38,6 +87,7 @@ export function toSqlVector(embedding: number[] | null | undefined): string | nu
 export async function checkDatabaseHealth(): Promise<boolean> {
   if (!isDatabaseConfigured()) return false;
   try {
+    await ensureDatabaseSchema();
     const pool = getPool();
     await pool.query('select 1');
     return true;
