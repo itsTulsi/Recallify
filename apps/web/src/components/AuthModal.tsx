@@ -93,12 +93,12 @@ export function AuthModal({
         <div className="p-6">
           {!dbConfigured ? (
             <div className="space-y-2 rounded-xl border border-[#CBD5E1]/35 bg-white/75 p-4 text-xs text-[#0F172A]">
-              <p className="font-bold text-[#1E293B]">PostgreSQL Database Not Configured Yet</p>
+              <p className="font-bold text-[#1E293B]">Local-First Workspace Mode</p>
               <p className="leading-relaxed text-[#475569]">
-                Recallify is running in <strong>Local-First Workspace Mode</strong> using IndexedDB.
-                To enable Docker PostgreSQL + <code>pgvector</code> sync and user accounts, start Postgres with{' '}
-                <code>docker compose up -d</code> and set <code>DATABASE_URL</code> and{' '}
-                <code>AUTH_JWT_SECRET</code> in <code>apps/web/.env.local</code>.
+                Your notes and screenshots are saved privately in this browser&apos;s IndexedDB. To
+                enable user accounts and cross-device sync, connect a PostgreSQL +{' '}
+                <code>pgvector</code> database (such as Neon) and configure{' '}
+                <code>DATABASE_URL</code> and <code>AUTH_JWT_SECRET</code>.
               </p>
             </div>
           ) : userEmail ? (

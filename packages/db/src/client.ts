@@ -3,7 +3,7 @@ import { Pool } from 'pg';
 let sharedPool: Pool | null = null;
 
 export function getDatabaseUrl(): string | undefined {
-  return process.env.DATABASE_URL;
+  return process.env.DATABASE_URL || process.env.POSTGRES_URL;
 }
 
 export function isDatabaseConfigured(): boolean {
