@@ -129,22 +129,42 @@ export function CaptureComposerModal({
     }
   }
 
+  async function fetchFromSourceUrl(urlToFetch: string) {
+    const res = await fetch('/api/extract-url', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: urlToFetch }),
+    });
+    const data = (await res.json()) as {
+      kind?: 'image' | 'webpage';
+      title?: string;
+      text?: string;
+      imageBase64?: string;
+      imageMimeType?: string;
+      error?: string;
+    };
+    if (!res.ok) throw new Error(data.error || 'Could not fetch URL');
+    return data;
+  }
+
   async function handleFetchUrl() {
     if (!sourceUrl.trim()) return;
     setExtractingUrl(true);
     setError(null);
     try {
-      const res = await fetch('/api/extract-url', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: sourceUrl.trim() }),
-      });
-      const data = (await res.json()) as { title?: string; text?: string; error?: string };
-      if (!res.ok) throw new Error(data.error || 'Could not fetch URL');
-      if (data.title && !title) setTitle(data.title);
-      if (data.text) setContent(data.text);
+      const data = await fetchFromSourceUrl(sourceUrl.trim());
+      if (data.kind === 'image' && data.imageBase64) {
+        setType('screenshot');
+        setImageBase64(data.imageBase64);
+        setImageMimeType(data.imageMimeType || 'image/png');
+        setContent('');
+        if (data.title && !title) setTitle(data.title);
+      } else {
+        if (data.title && !title) setTitle(data.title);
+        if (data.text) setContent(data.text);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to extract webpage');
+      setError(err instanceof Error ? err.message : 'Failed to extract URL');
     } finally {
       setExtractingUrl(false);
     }
@@ -153,25 +173,52 @@ export function CaptureComposerModal({
   async function handleFormSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    if (type === 'screenshot' && !imageBase64) {
-      setError('Please upload, paste (Ctrl+V), or capture a screen region.');
+
+    let finalType = type;
+    let finalImageBase64 = imageBase64;
+    let finalImageMime = imageMimeType;
+    let finalTitle = title.trim();
+    let finalContent = content.trim();
+    const trimmedUrl = sourceUrl.trim();
+
+    const looksLikeImageUrl = /\.(png|jpe?g|webp|gif|bmp)(\?.*)?$/i.test(trimmedUrl);
+
+    if (finalType === 'screenshot' && !finalImageBase64 && !trimmedUrl) {
+      setError('Please upload, paste (Ctrl+V), enter an image URL, or capture a screen region.');
       return;
     }
-    if (type !== 'screenshot' && !content.trim() && !sourceUrl.trim()) {
+    if (finalType !== 'screenshot' && !finalContent && !trimmedUrl) {
       setError('Please enter content or a URL to capture.');
       return;
     }
 
     setSubmitting(true);
     try {
+      // Auto-fetch image if user pasted an image URL and clicked Save directly
+      if (
+        trimmedUrl &&
+        !finalImageBase64 &&
+        ((finalType === 'screenshot') || (finalType === 'webpage' && looksLikeImageUrl && !finalContent))
+      ) {
+        const fetched = await fetchFromSourceUrl(trimmedUrl);
+        if (fetched.kind === 'image' && fetched.imageBase64) {
+          finalType = 'screenshot';
+          finalImageBase64 = fetched.imageBase64;
+          finalImageMime = fetched.imageMimeType || 'image/png';
+          if (!finalTitle && fetched.title) finalTitle = fetched.title;
+        } else if (finalType === 'screenshot') {
+          throw new Error('The supplied Source URL did not return a valid image.');
+        }
+      }
+
       await onSubmit({
-        type,
-        title: title.trim() || undefined,
-        raw_content: content.trim() || null,
-        source_url: sourceUrl.trim() || null,
+        type: finalType,
+        title: finalTitle || undefined,
+        raw_content: finalContent || null,
+        source_url: trimmedUrl || null,
         notebook_id: notebookId || null,
-        image_base64: imageBase64,
-        image_mime_type: imageMimeType,
+        image_base64: finalImageBase64,
+        image_mime_type: finalImageMime,
       });
       setTitle('');
       setContent('');
@@ -237,14 +284,18 @@ export function CaptureComposerModal({
                     placeholder="https://..."
                     className="flex-1 rounded-xl border border-[#CBD5E1]/40 bg-white/85 px-3 py-2 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:border-[#2F6FEB] focus:bg-white focus:outline-none"
                   />
-                  {type === 'webpage' && (
+                  {(type === 'webpage' || type === 'screenshot') && (
                     <button
                       type="button"
                       disabled={extractingUrl || !sourceUrl}
                       onClick={handleFetchUrl}
                       className="rounded-xl bg-[#14264A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#243B6B] disabled:opacity-40"
                     >
-                      {extractingUrl ? 'Extracting...' : 'Fetch & Extract'}
+                      {extractingUrl
+                        ? 'Fetching...'
+                        : type === 'screenshot'
+                          ? 'Fetch Image'
+                          : 'Fetch & Extract'}
                     </button>
                   )}
                 </div>
