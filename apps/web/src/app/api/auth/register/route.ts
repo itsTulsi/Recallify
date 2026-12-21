@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { ensureDatabaseSchema, isDatabaseConfigured, registerUser } from '@recallify/db';
 import { z } from 'zod';
-import { attachSessionCookie } from '@/lib/auth-helpers';
+import { attachSessionCookie, formatAuthError } from '@/lib/auth-helpers';
 
 const RegisterSchema = z.object({
   email: z.string().email(),
@@ -27,11 +27,7 @@ export async function POST(request: Request) {
     attachSessionCookie(response, token);
     return response;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Registration failed';
-    const isDuplicate = /unique|duplicate/i.test(msg);
-    return NextResponse.json(
-      { error: isDuplicate ? 'An account with this email already exists.' : msg },
-      { status: isDuplicate ? 409 : 400 }
-    );
+    const { message, status } = formatAuthError(err, 'Registration failed');
+    return NextResponse.json({ error: message }, { status });
   }
 }

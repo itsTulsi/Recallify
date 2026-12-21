@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { ensureDatabaseSchema, isDatabaseConfigured, loginUser } from '@recallify/db';
 import { z } from 'zod';
-import { attachSessionCookie } from '@/lib/auth-helpers';
+import { attachSessionCookie, formatAuthError } from '@/lib/auth-helpers';
 
 const LoginSchema = z.object({
   email: z.string().email(),
@@ -30,7 +30,7 @@ export async function POST(request: Request) {
     attachSessionCookie(response, result.token);
     return response;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Sign in failed';
-    return NextResponse.json({ error: msg }, { status: 400 });
+    const { message, status } = formatAuthError(err, 'Sign in failed');
+    return NextResponse.json({ error: message }, { status });
   }
 }

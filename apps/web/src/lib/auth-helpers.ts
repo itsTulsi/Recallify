@@ -64,3 +64,35 @@ export function clearSessionCookie(response: NextResponse): void {
     maxAge: 0,
   });
 }
+
+export function formatAuthError(
+  err: unknown,
+  fallback: string
+): { message: string; status: number } {
+  const errObj = err as { code?: string; message?: string; errors?: Array<{ code?: string; message?: string }> };
+  const code = errObj?.code ?? errObj?.errors?.[0]?.code;
+  const rawMessage =
+    (err instanceof Error && err.message.trim()) ||
+    errObj?.errors?.find((e) => e.message?.trim())?.message?.trim() ||
+    '';
+
+  if (code === 'ECONNREFUSED' || code === 'ENOTFOUND' || code === 'ETIMEDOUT' || /ECONNREFUSED/i.test(rawMessage)) {
+    return {
+      status: 503,
+      message:
+        'Cannot reach PostgreSQL database. Start your Postgres server (Docker Desktop) or update DATABASE_URL.',
+    };
+  }
+
+  if (code === '23505' || /unique|duplicate/i.test(rawMessage)) {
+    return {
+      status: 409,
+      message: 'An account with this email already exists.',
+    };
+  }
+
+  return {
+    status: 400,
+    message: rawMessage || fallback,
+  };
+}
