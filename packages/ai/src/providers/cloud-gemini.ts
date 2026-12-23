@@ -94,6 +94,47 @@ export class CloudGeminiProvider {
     throw lastError instanceof Error ? lastError : new Error('All Gemini models failed.');
   }
 
+  async generateJsonText(prompt: string): Promise<string> {
+    const candidates = Array.from(new Set([this.model, ...FALLBACK_GEMINI_MODELS]));
+    let lastError: unknown;
+
+    for (const model of candidates) {
+      try {
+        const res = await this.fetchFn(
+          `${GEMINI_API_BASE}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(this.apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: AbortSignal.timeout(25000),
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts: [{ text: prompt }] }],
+              generationConfig: {
+                temperature: 0.25,
+                responseMimeType: 'application/json',
+              },
+            }),
+          }
+        );
+
+        if (!res.ok) {
+          const errText = await res.text().catch(() => res.statusText);
+          throw new Error(`Gemini (${model}) failed (${res.status}): ${errText}`);
+        }
+
+        const json = (await res.json()) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        };
+        const text = json.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!text) throw new Error(`Gemini (${model}) returned empty text.`);
+        return text;
+      } catch (err) {
+        lastError = err;
+      }
+    }
+
+    throw lastError instanceof Error ? lastError : new Error('All Gemini models failed.');
+  }
+
   async embed(text: string, dimensions = 768): Promise<number[]> {
     const cleanText = text.trim().slice(0, 8000);
     if (!cleanText) return [];

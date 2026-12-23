@@ -5,11 +5,16 @@ import {
   isTimestampInDateBounds,
   sortNotebooks,
   type Capture,
+  type Flashcard,
   type Notebook,
   type SearchFilters,
   type SearchResult,
   type SyncStatus,
 } from '@recallify/shared';
+
+export interface LocalFlashcard extends Flashcard {
+  sync_status: SyncStatus;
+}
 
 export interface LocalCapture extends Capture {
   sync_status: SyncStatus;
@@ -25,6 +30,7 @@ export interface LocalNotebook extends Notebook {
 class RecallifyDexie extends Dexie {
   captures!: Table<LocalCapture, string>;
   notebooks!: Table<LocalNotebook, string>;
+  flashcards!: Table<LocalFlashcard, string>;
 
   constructor() {
     super('recallify_local_db');
@@ -35,6 +41,11 @@ class RecallifyDexie extends Dexie {
     this.version(2).stores({
       captures: 'id, user_id, notebook_id, type, captured_at, sync_status, image_hash, *key_concepts',
       notebooks: 'id, user_id, name, sync_status',
+    });
+    this.version(3).stores({
+      captures: 'id, user_id, notebook_id, type, captured_at, sync_status, image_hash, *key_concepts',
+      notebooks: 'id, user_id, name, sync_status',
+      flashcards: 'id, user_id, capture_id, next_review_at, sync_status',
     });
   }
 }
@@ -78,6 +89,10 @@ export async function clearCloudCachedWorkspace(): Promise<void> {
   const allNbs = await localDb.notebooks.toArray();
   const cloudNbIds = allNbs.filter((n) => n.user_id !== 'local-user').map((n) => n.id);
   if (cloudNbIds.length > 0) await localDb.notebooks.bulkDelete(cloudNbIds);
+
+  const allCards = await localDb.flashcards.toArray();
+  const cloudCardIds = allCards.filter((f) => f.user_id !== 'local-user').map((f) => f.id);
+  if (cloudCardIds.length > 0) await localDb.flashcards.bulkDelete(cloudCardIds);
 }
 
 export async function resolveOrCreateLocalNotebook(

@@ -84,6 +84,7 @@ export async function ensureDatabaseSchema(): Promise<void> {
           match_fn: string | null;
           reset_tbl: string | null;
           rate_tbl: string | null;
+          flash_tbl: string | null;
           share_col: string | null;
         }>(
           `select
@@ -92,6 +93,7 @@ export async function ensureDatabaseSchema(): Promise<void> {
              to_regproc('public.match_captures')::text as match_fn,
              to_regclass('public.password_reset_tokens')::text as reset_tbl,
              to_regclass('public.ai_rate_limits')::text as rate_tbl,
+             to_regclass('public.flashcards')::text as flash_tbl,
              (
                select column_name::text
                from information_schema.columns
@@ -100,7 +102,15 @@ export async function ensureDatabaseSchema(): Promise<void> {
              ) as share_col`
         );
         const row = check.rows[0];
-        if (row?.users_tbl && row.captures_tbl && row.match_fn && row.reset_tbl && row.rate_tbl && row.share_col) {
+        if (
+          row?.users_tbl &&
+          row.captures_tbl &&
+          row.match_fn &&
+          row.reset_tbl &&
+          row.rate_tbl &&
+          row.flash_tbl &&
+          row.share_col
+        ) {
           return;
         }
         await pool.query(INITIAL_SCHEMA_SQL);

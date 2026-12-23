@@ -107,6 +107,27 @@ export class LocalOllamaProvider {
     return parseAIAnalysisResponse(text);
   }
 
+  async generateJsonText(prompt: string, overrideModel?: string): Promise<string> {
+    const model = overrideModel || this.textModel;
+    const res = await this.fetchFn(`${this.baseUrl}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        stream: false,
+        format: 'json',
+        messages: [{ role: 'user', content: prompt }],
+      }),
+    });
+    if (!res.ok) {
+      throw new Error(`Ollama json generation failed (${res.status})`);
+    }
+    const json = (await res.json()) as { message?: { content?: string } };
+    const text = json.message?.content;
+    if (!text) throw new Error('Ollama returned empty content.');
+    return text;
+  }
+
   async embed(text: string): Promise<number[]> {
     const cleanText = text.trim().slice(0, 6000);
     if (!cleanText) return [];

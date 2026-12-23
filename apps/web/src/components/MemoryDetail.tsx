@@ -1,7 +1,9 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import Link from 'next/link';
 import type { Notebook } from '@recallify/shared';
+import { useWorkspace } from '@/context/WorkspaceContext';
 import type { LocalCapture } from '@/lib/local-db';
 import { captureImage } from '@/lib/capture-ui';
 import { splitTroubleshooting } from '@/lib/markdown-sections';
@@ -10,6 +12,7 @@ import { RichMarkdown } from './RichMarkdown';
 import {
   ArrowLeft,
   BookOpen,
+  Brain,
   Calendar,
   Check,
   ChevronDown,
@@ -109,8 +112,10 @@ function DetailBody({
   const [addingTag, setAddingTag] = useState(false);
   const [tagInput, setTagInput] = useState('');
 
+  const { flashcards, createFlashcards } = useWorkspace();
   const [saving, setSaving] = useState(false);
   const [reanalyzing, setReanalyzing] = useState(false);
+  const [creatingCards, setCreatingCards] = useState(false);
   const [ocrOpen, setOcrOpen] = useState(false);
   const [troubleOpen, setTroubleOpen] = useState(false);
   const [copiedOcr, setCopiedOcr] = useState(false);
@@ -179,6 +184,23 @@ function DetailBody({
       await onReanalyze(capture);
     } finally {
       setReanalyzing(false);
+    }
+  }
+
+  const captureCardsCount = useMemo(
+    () => flashcards.filter((f) => f.capture_id === capture.id).length,
+    [flashcards, capture.id]
+  );
+
+  async function handleCreateFlashcards() {
+    setCreatingCards(true);
+    try {
+      const created = await createFlashcards(capture, 4);
+      flash(`Created ${created.length} flashcards`);
+    } catch (err) {
+      flash(err instanceof Error ? err.message : 'Could not create flashcards');
+    } finally {
+      setCreatingCards(false);
     }
   }
 
@@ -308,6 +330,26 @@ function DetailBody({
             >
               {reanalyzing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
               {reanalyzing ? 'Studying…' : 'Re-study Image'}
+            </button>
+          )}
+
+          {captureCardsCount > 0 ? (
+            <Link
+              href={`/revise?capture=${encodeURIComponent(capture.id)}`}
+              className="inline-flex items-center gap-2 rounded-xl border border-accent/40 bg-accent-soft px-3.5 py-2 text-[15px] font-semibold text-navy shadow-xs transition hover:border-accent"
+            >
+              <Brain className="h-4 w-4 text-accent" />
+              Revise Cards ({captureCardsCount})
+            </Link>
+          ) : (
+            <button
+              type="button"
+              onClick={handleCreateFlashcards}
+              disabled={creatingCards}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-[15px] font-medium text-ink shadow-xs transition hover:border-accent disabled:opacity-60"
+            >
+              {creatingCards ? <Loader2 className="h-4 w-4 animate-spin" /> : <Brain className="h-4 w-4 text-accent" />}
+              {creatingCards ? 'Creating Cards…' : 'Create Flashcards'}
             </button>
           )}
         </div>

@@ -10,11 +10,23 @@ import {
   useState,
 } from 'react';
 import { useRouter } from 'next/navigation';
-import type { AIHealthStatus, AIRuntimeSettings, CaptureType, Notebook } from '@recallify/shared';
+import type {
+  AIHealthStatus,
+  AIRuntimeSettings,
+  AskMemorySource,
+  CaptureType,
+  Notebook,
+  ReviewRating,
+} from '@recallify/shared';
 import { AuthModal, type AuthModalMode } from '@/components/AuthModal';
 import { CaptureComposerModal } from '@/components/CaptureComposerModal';
 import { SearchCommandModal } from '@/components/SearchCommandModal';
-import { clearCloudCachedWorkspace, localDb, type LocalCapture } from '@/lib/local-db';
+import {
+  clearCloudCachedWorkspace,
+  localDb,
+  type LocalCapture,
+  type LocalFlashcard,
+} from '@/lib/local-db';
 import { NOTEBOOK_PALETTE, notebookColor } from '@/lib/notebook-colors';
 import {
   createCaptureWithAI,
@@ -27,6 +39,13 @@ import {
   type CreateCapturePayload,
   type PreAnalyzedExtensionCapture,
 } from '@/lib/recallify-client';
+import {
+  askMemoriesQuestion,
+  deleteFlashcardRecord,
+  generateFlashcardsForCapture,
+  loadFlashcardsWorkspace,
+  reviewFlashcardRecord,
+} from '@/lib/study-client';
 import { loadClientAISettings } from '@/lib/settings';
 import { isCaptureQueued, syncPendingCaptures } from '@/lib/sync-engine';
 
@@ -48,6 +67,8 @@ interface WorkspaceValue {
   topConcepts: string[];
   pendingSyncCount: number;
   needsVisionCount: number;
+  flashcards: LocalFlashcard[];
+  dueFlashcardsCount: number;
   notebookColors: Record<string, string>;
 
   activeCaptureId: string | null;
@@ -69,6 +90,13 @@ interface WorkspaceValue {
   openAuth: () => void;
   openCapture: (id: string) => void;
   trySampleScreenshot: () => Promise<void>;
+  askMemories: (
+    question: string,
+    history: Array<{ role: 'user' | 'assistant'; content: string }>
+  ) => Promise<{ answer: string; sources: AskMemorySource[]; followUps: string[] }>;
+  createFlashcards: (capture: LocalCapture, count?: number) => Promise<LocalFlashcard[]>;
+  reviewFlashcard: (card: LocalFlashcard, rating: ReviewRating) => Promise<void>;
+  removeFlashcard: (id: string) => Promise<void>;
 }
 
 const WorkspaceContext = createContext<WorkspaceValue | null>(null);
@@ -84,6 +112,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const [captures, setCaptures] = useState<LocalCapture[]>([]);
   const [notebooks, setNotebooks] = useState<Notebook[]>([]);
+  const [flashcards, setFlashcards] = useState<LocalFlashcard[]>([]);
   const [loading, setLoading] = useState(true);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [userEmail, setUserEmail] = useState<string | null>(null);
@@ -116,9 +145,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     const t = token === undefined ? tokenRef.current : token;
     setLoading(true);
     try {
-      const data = await loadWorkspaceData(t);
+      const [data, cards] = await Promise.all([
+        loadWorkspaceData(t),
+        loadFlashcardsWorkspace(t),
+      ]);
       setCaptures(data.captures);
       setNotebooks(data.notebooks);
+      setFlashcards(cards);
     } finally {
       setLoading(false);
     }
@@ -291,6 +324,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     [captures]
   );
 
+  const dueFlashcardsCount = useMemo(() => {
+    const nowMs = Date.now();
+    return flashcards.filter((f) => new Date(f.next_review_at).getTime() <= nowMs).length;
+  }, [flashcards]);
+
   const notebookColors = useMemo(() => {
     const map: Record<string, string> = {};
     notebooks.forEach((nb, i) => {
@@ -426,6 +464,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     async (id: string) => {
       await deleteCaptureRecord(id, tokenRef.current);
       setActiveCaptureId(null);
+      setFlashcards((prev) => prev.filter((f) => f.capture_id !== id));
       await refresh();
     },
     [refresh]
@@ -439,6 +478,37 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     },
     [refresh]
   );
+
+  const askMemories = useCallback(
+    (question: string, history: Array<{ role: 'user' | 'assistant'; content: string }>) =>
+      askMemoriesQuestion({
+        question,
+        history,
+        captures,
+        accessToken: tokenRef.current,
+      }),
+    [captures]
+  );
+
+  const createFlashcards = useCallback(
+    async (capture: LocalCapture, count = 4) => {
+      const created = await generateFlashcardsForCapture(capture, tokenRef.current, count);
+      const updated = await loadFlashcardsWorkspace(tokenRef.current);
+      setFlashcards(updated);
+      return created;
+    },
+    []
+  );
+
+  const reviewFlashcard = useCallback(async (card: LocalFlashcard, rating: ReviewRating) => {
+    const updatedCard = await reviewFlashcardRecord(card, rating, tokenRef.current);
+    setFlashcards((prev) => prev.map((c) => (c.id === updatedCard.id ? updatedCard : c)));
+  }, []);
+
+  const removeFlashcard = useCallback(async (id: string) => {
+    await deleteFlashcardRecord(id, tokenRef.current);
+    setFlashcards((prev) => prev.filter((c) => c.id !== id));
+  }, []);
 
   const value: WorkspaceValue = {
     captures,
@@ -455,6 +525,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     topConcepts,
     pendingSyncCount,
     needsVisionCount,
+    flashcards,
+    dueFlashcardsCount,
     notebookColors,
     activeCaptureId,
     setActiveCaptureId,
@@ -480,6 +552,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     },
     openCapture,
     trySampleScreenshot,
+    askMemories,
+    createFlashcards,
+    reviewFlashcard,
+    removeFlashcard,
   };
 
   return (

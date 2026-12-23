@@ -385,6 +385,10 @@ export async function deleteCaptureRecord(
   accessToken: string | null
 ): Promise<void> {
   await localDb.captures.delete(id);
+  const orphanCards = await localDb.flashcards.where('capture_id').equals(id).primaryKeys();
+  if (orphanCards.length > 0) {
+    await localDb.flashcards.bulkDelete(orphanCards);
+  }
   if (accessToken && (typeof navigator === 'undefined' || navigator.onLine)) {
     await fetch(`/api/captures/${id}`, {
       method: 'DELETE',

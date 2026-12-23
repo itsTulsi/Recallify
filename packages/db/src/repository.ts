@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import { sortNotebooks, type Capture, type Notebook, type SearchFilters, type SearchResult } from '@recallify/shared';
+import { computeNextReviewSM2, sortNotebooks, type Capture, type Flashcard, type Notebook, type ReviewRating, type SearchFilters, type SearchResult } from '@recallify/shared';
 import { getPool, toSqlVector } from './client';
 import { getScreenshotApiUrl } from './storage';
 
@@ -438,4 +438,98 @@ export async function hybridSearchCaptures(
     match_source: row.match_source,
     matched_snippet: row.matched_snippet,
   }));
+}
+
+export async function listFlashcards(
+  userId: string,
+  options?: { captureId?: string; dueOnly?: boolean },
+  pool: Pool = getPool()
+): Promise<Flashcard[]> {
+  const conds = ['f.user_id = $1'];
+  const vals: unknown[] = [userId];
+  if (options?.captureId) {
+    vals.push(options.captureId);
+    conds.push(`f.capture_id = $${vals.length}`);
+  }
+  if (options?.dueOnly) {
+    conds.push('f.next_review_at <= now()');
+  }
+
+  const { rows } = await pool.query<Flashcard>(
+    `select f.*, c.title as capture_title
+     from public.flashcards f
+     left join public.captures c on c.id = f.capture_id
+     where ${conds.join(' and ')}
+     order by f.next_review_at asc, f.created_at asc`,
+    vals
+  );
+  return rows;
+}
+
+export async function insertFlashcards(
+  userId: string,
+  captureId: string,
+  cards: Array<{ id?: string; question: string; answer: string; hint?: string | null }>,
+  pool: Pool = getPool()
+): Promise<Flashcard[]> {
+  const inserted: Flashcard[] = [];
+  for (const card of cards) {
+    const id = card.id ?? crypto.randomUUID();
+    const { rows } = await pool.query<Flashcard>(
+      `insert into public.flashcards (id, user_id, capture_id, question, answer, hint)
+       values ($1, $2, $3, $4, $5, $6)
+       on conflict (id) do update set
+         question = excluded.question,
+         answer = excluded.answer,
+         hint = excluded.hint
+       returning *`,
+      [id, userId, captureId, card.question, card.answer, card.hint ?? null]
+    );
+    if (rows[0]) inserted.push(rows[0]);
+  }
+  return inserted;
+}
+
+export async function reviewFlashcardById(
+  userId: string,
+  cardId: string,
+  rating: ReviewRating,
+  pool: Pool = getPool()
+): Promise<Flashcard | null> {
+  const existing = await pool.query<Flashcard>(
+    `select * from public.flashcards where id = $1 and user_id = $2 limit 1`,
+    [cardId, userId]
+  );
+  const current = existing.rows[0];
+  if (!current) return null;
+
+  const next = computeNextReviewSM2(current, rating);
+  const { rows } = await pool.query<Flashcard>(
+    `update public.flashcards
+     set ease_factor = $1,
+         interval_days = $2,
+         repetitions = $3,
+         next_review_at = $4,
+         last_reviewed_at = $5
+     where id = $6 and user_id = $7
+     returning *`,
+    [
+      next.ease_factor,
+      next.interval_days,
+      next.repetitions,
+      next.next_review_at,
+      next.last_reviewed_at,
+      cardId,
+      userId,
+    ]
+  );
+  return rows[0] ?? null;
+}
+
+export async function deleteFlashcardById(
+  userId: string,
+  cardId: string,
+  pool: Pool = getPool()
+): Promise<void> {
+  await pool.query(`delete from public.flashcards where id = $1 and user_id = $2`, [cardId, userId]);
 }

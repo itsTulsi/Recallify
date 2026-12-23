@@ -91,6 +91,33 @@ create table if not exists public.ai_rate_limits (
   reset_at timestamptz not null
 );
 
+create table if not exists public.flashcards (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.users(id) on delete cascade,
+  capture_id uuid not null references public.captures(id) on delete cascade,
+  question text not null,
+  answer text not null,
+  hint text,
+  ease_factor double precision not null default 2.5,
+  interval_days integer not null default 0,
+  repetitions integer not null default 0,
+  next_review_at timestamptz not null default now(),
+  last_reviewed_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_flashcards_user_next_review
+  on public.flashcards (user_id, next_review_at asc);
+
+create index if not exists idx_flashcards_capture_id
+  on public.flashcards (capture_id);
+
+drop trigger if exists trg_flashcards_updated_at on public.flashcards;
+create trigger trg_flashcards_updated_at
+  before update on public.flashcards
+  for each row execute function public.set_updated_at();
+
 create unique index if not exists idx_notebooks_user_name_unique
   on public.notebooks (user_id, lower(name));
 

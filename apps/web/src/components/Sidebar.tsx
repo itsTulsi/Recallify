@@ -7,6 +7,7 @@ import type { CaptureType } from '@recallify/shared';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import {
   BookOpen,
+  Brain,
   Camera,
   Check,
   ChevronDown,
@@ -16,6 +17,7 @@ import {
   Highlighter,
   Image as ImageIcon,
   Layers,
+  MessageSquareText,
   Plus,
   ScanLine,
   Tag,
@@ -52,6 +54,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     countsByType,
     countsByNotebook,
     topConcepts,
+    dueFlashcardsCount,
     activeCaptureId,
     openComposer,
     createNotebook,
@@ -194,6 +197,31 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
               <ImageIcon className="h-5 w-5 shrink-0" strokeWidth={1.8} />
               Gallery
             </span>
+          </Link>
+          <Link
+            href="/ask"
+            onClick={onNavigate}
+            className={`${itemBase} ${pathname === '/ask' ? itemOn : itemOff}`}
+          >
+            <span className="flex items-center gap-3">
+              <MessageSquareText className="h-5 w-5 shrink-0" strokeWidth={1.8} />
+              Ask Memories
+            </span>
+          </Link>
+          <Link
+            href="/revise"
+            onClick={onNavigate}
+            className={`${itemBase} ${pathname === '/revise' ? itemOn : itemOff}`}
+          >
+            <span className="flex items-center gap-3">
+              <Brain className="h-5 w-5 shrink-0" strokeWidth={1.8} />
+              Revise Today
+            </span>
+            {dueFlashcardsCount > 0 && (
+              <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-bold text-white">
+                {dueFlashcardsCount}
+              </span>
+            )}
           </Link>
         </div>
 

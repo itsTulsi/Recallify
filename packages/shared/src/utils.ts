@@ -1,4 +1,4 @@
-import type { Capture, DateFilterValue } from './types';
+import type { Capture, DateFilterValue, ReviewRating } from './types';
 
 /**
  * Extracts a clean hostname (without leading www.) from a URL string.
@@ -181,4 +181,57 @@ export function sortNotebooks<T extends { id: string; name: string }>(notebooks:
     if (byName !== 0) return byName;
     return a.id.localeCompare(b.id);
   });
+}
+
+/**
+ * Computes the next spaced-repetition review state (SM-2 inspired) for a flashcard.
+ */
+export function computeNextReviewSM2(
+  card: { ease_factor: number; interval_days: number; repetitions: number },
+  rating: ReviewRating,
+  now: Date = new Date()
+): {
+  ease_factor: number;
+  interval_days: number;
+  repetitions: number;
+  next_review_at: string;
+  last_reviewed_at: string;
+} {
+  const qualityMap: Record<ReviewRating, number> = {
+    again: 1,
+    hard: 3,
+    good: 4,
+    easy: 5,
+  };
+  const q = qualityMap[rating];
+  let ease = Number.isFinite(card.ease_factor) ? card.ease_factor : 2.5;
+  let reps = card.repetitions ?? 0;
+  let interval = card.interval_days ?? 0;
+
+  if (q < 3) {
+    reps = 0;
+    interval = 1;
+  } else {
+    if (reps === 0) interval = 1;
+    else if (reps === 1) interval = 6;
+    else interval = Math.max(1, Math.round(interval * ease));
+    reps += 1;
+  }
+
+  if (rating === 'hard' && reps > 1) {
+    interval = Math.max(1, Math.round(interval * 0.8));
+  } else if (rating === 'easy') {
+    interval = Math.max(2, Math.round(interval * 1.3));
+  }
+
+  ease = Math.max(1.3, Number((ease + (0.1 - (5 - q) * (0.08 + (5 - q) * 0.02))).toFixed(2)));
+  const next = new Date(now.getTime() + interval * 24 * 60 * 60 * 1000);
+
+  return {
+    ease_factor: ease,
+    interval_days: interval,
+    repetitions: reps,
+    next_review_at: next.toISOString(),
+    last_reviewed_at: now.toISOString(),
+  };
 }

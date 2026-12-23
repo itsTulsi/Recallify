@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import {
   Bell,
+  Brain,
   Camera,
   Check,
   Cloud,
@@ -38,6 +39,7 @@ export function TopBar({ onOpenMenu }: { onOpenMenu: () => void }) {
     syncing,
     pendingSyncCount,
     needsVisionCount,
+    dueFlashcardsCount,
     aiBadgeText,
     syncNow,
   } = useWorkspace();
@@ -53,7 +55,7 @@ export function TopBar({ onOpenMenu }: { onOpenMenu: () => void }) {
   }, []);
 
   const initial = userEmail ? userEmail[0]!.toUpperCase() : null;
-  const alerts = !isOnline || pendingSyncCount > 0 || needsVisionCount > 0;
+  const alerts = !isOnline || pendingSyncCount > 0 || needsVisionCount > 0 || dueFlashcardsCount > 0;
 
   const syncTitle = !userEmail
     ? 'Guest mode: sign in to sync across devices'
@@ -234,6 +236,21 @@ export function TopBar({ onOpenMenu }: { onOpenMenu: () => void }) {
               <div className="absolute right-0 top-full z-40 mt-2 w-80 overflow-hidden rounded-2xl border border-line bg-white shadow-xl">
                 <div className="border-b border-line px-4 py-3 text-sm font-semibold">Notifications</div>
                 <ul className="divide-y divide-line text-sm">
+                  {dueFlashcardsCount > 0 && (
+                    <Notice
+                      icon={<Brain className="h-4 w-4 text-accent" />}
+                      title={`${dueFlashcardsCount} ${dueFlashcardsCount === 1 ? 'thing' : 'things'} to revise today`}
+                    >
+                      Daily spaced repetition keeps concepts fresh.{' '}
+                      <Link
+                        href="/revise"
+                        onClick={() => setBellOpen(false)}
+                        className="font-semibold text-accent hover:underline"
+                      >
+                        Start revision →
+                      </Link>
+                    </Notice>
+                  )}
                   {!userEmail && (
                     <Notice icon={<UserCheck className="h-4 w-4 text-accent" />} title="Guest mode active">
                       Your notes stay private in this browser.{' '}

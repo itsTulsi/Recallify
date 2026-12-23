@@ -92,11 +92,7 @@ function parseJsonTolerant(jsonSlice: string): Record<string, unknown> {
   }
 }
 
-/**
- * Extracts and validates AIAnalysisResult JSON from an LLM response,
- * tolerating markdown code fences, surrounding prose, and unescaped LaTeX backslashes.
- */
-export function parseAIAnalysisResponse(rawText: string): AIAnalysisResult {
+export function extractAndParseJsonObject(rawText: string): Record<string, unknown> {
   const trimmed = rawText.trim();
   const fencedMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fencedMatch?.[1]?.trim() ?? trimmed;
@@ -108,7 +104,15 @@ export function parseAIAnalysisResponse(rawText: string): AIAnalysisResult {
       ? candidate.slice(firstBrace, lastBrace + 1)
       : candidate;
 
-  const parsed = parseJsonTolerant(jsonSlice);
+  return parseJsonTolerant(jsonSlice);
+}
+
+/**
+ * Extracts and validates AIAnalysisResult JSON from an LLM response,
+ * tolerating markdown code fences, surrounding prose, and unescaped LaTeX backslashes.
+ */
+export function parseAIAnalysisResponse(rawText: string): AIAnalysisResult {
+  const parsed = extractAndParseJsonObject(rawText);
   return AIAnalysisResultSchema.parse({
     title: parsed.title ?? 'Untitled Capture',
     summary: parsed.summary ?? 'Captured knowledge item.',

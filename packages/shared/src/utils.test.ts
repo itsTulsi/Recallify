@@ -3,10 +3,12 @@ import {
   AIAnalysisResultSchema,
   buildSearchableCaptureText,
   chunkText,
+  computeNextReviewSM2,
   cosineSimilarity,
   dateFilterToBounds,
   extractDomain,
   isTimestampInDateBounds,
+  sortNotebooks,
 } from './index';
 
 describe('shared utils and schemas', () => {
@@ -81,5 +83,32 @@ describe('shared utils and schemas', () => {
     expect(
       isTimestampInDateBounds(new Date(2026, 11, 13, 0, 1, 0).toISOString(), rangeBounds)
     ).toBe(false);
+  });
+
+  it('sorts notebooks deterministically regardless of insertion order', () => {
+    const a = [
+      { id: '3', name: 'Calculus' },
+      { id: '1', name: 'Design' },
+      { id: '2', name: 'General' },
+      { id: '4', name: 'Biology' },
+    ];
+    const b = [a[3]!, a[0]!, a[2]!, a[1]!];
+    expect(sortNotebooks(a).map((n) => n.name)).toEqual(['General', 'Design', 'Biology', 'Calculus']);
+    expect(sortNotebooks(b).map((n) => n.name)).toEqual(sortNotebooks(a).map((n) => n.name));
+  });
+
+  it('computes SM-2 spaced repetition intervals cleanly', () => {
+    const base = new Date('2026-12-23T12:00:00Z');
+    const firstGood = computeNextReviewSM2({ ease_factor: 2.5, interval_days: 0, repetitions: 0 }, 'good', base);
+    expect(firstGood.interval_days).toBe(1);
+    expect(firstGood.repetitions).toBe(1);
+
+    const secondGood = computeNextReviewSM2(firstGood, 'good', base);
+    expect(secondGood.interval_days).toBe(6);
+    expect(secondGood.repetitions).toBe(2);
+
+    const lapsed = computeNextReviewSM2(secondGood, 'again', base);
+    expect(lapsed.interval_days).toBe(1);
+    expect(lapsed.repetitions).toBe(0);
   });
 });

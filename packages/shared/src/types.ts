@@ -107,3 +107,44 @@ export interface AIHealthStatus {
   hasOllamaText: boolean;
   hasOllamaEmbed: boolean;
 }
+
+export type ReviewRating = 'again' | 'hard' | 'good' | 'easy';
+
+export interface Flashcard {
+  id: string;
+  user_id: string;
+  capture_id: string;
+  capture_title?: string | null;
+  question: string;
+  answer: string;
+  hint?: string | null;
+  ease_factor: number;
+  interval_days: number;
+  repetitions: number;
+  next_review_at: string;
+  last_reviewed_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AskMemorySource {
+  id: string;
+  title: string;
+  type: CaptureType;
+  snippet: string;
+  captured_at: string;
+  score: number;
+}
+
+export interface ExamPrepQuestion {
+  question: string;
+  answer: string;
+  topic: string;
+}
+
+export interface ExamPrepKit {
+  notebook_name: string;
+  summary_markdown: string;
+  formula_sheet_markdown: string;
+  likely_questions: ExamPrepQuestion[];
+}
