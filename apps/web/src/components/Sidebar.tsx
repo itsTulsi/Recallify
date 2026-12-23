@@ -19,6 +19,7 @@ import {
   Image as ImageIcon,
   Layers,
   MessageSquareText,
+  Mic,
   Plus,
   ScanLine,
   Share2,
@@ -60,6 +61,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     dueFlashcardsCount,
     activeCaptureId,
     openComposer,
+    openVoice,
     createNotebook,
     deleteNotebook,
     shareNotebook,
@@ -166,6 +168,23 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                   </span>
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onNavigate?.();
+                  openVoice();
+                }}
+                className="flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition hover:bg-accent-soft"
+              >
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-chip text-accent">
+                  <Mic className="h-4 w-4" />
+                </span>
+                <span className="leading-tight">
+                  <span className="block text-sm font-semibold">Voice note</span>
+                  <span className="block text-xs text-muted">Speak with live waveform</span>
+                </span>
+              </button>
             </div>
           </>
         )}

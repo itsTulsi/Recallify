@@ -22,6 +22,7 @@ import type {
 import { AuthModal, type AuthModalMode } from '@/components/AuthModal';
 import { CaptureComposerModal } from '@/components/CaptureComposerModal';
 import { SearchCommandModal } from '@/components/SearchCommandModal';
+import { VoiceCaptureModal } from '@/components/VoiceCaptureModal';
 import {
   clearCloudCachedWorkspace,
   localDb,
@@ -91,10 +92,12 @@ interface WorkspaceValue {
   shareNotebook: (notebookId: string, isPublic: boolean) => Promise<string | null>;
 
   openComposer: (type?: CaptureType) => void;
+  openVoice: () => void;
   openSearch: () => void;
   openAuth: () => void;
   openCapture: (id: string) => void;
   trySampleScreenshot: () => Promise<void>;
+  instantCaptureFile: (file: File) => Promise<void>;
   askMemories: (
     question: string,
     history: Array<{ role: 'user' | 'assistant'; content: string }>
@@ -137,8 +140,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const [composerOpen, setComposerOpen] = useState(false);
   const [composerType, setComposerType] = useState<CaptureType>('note');
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
+  const [instantDropBanner, setInstantDropBanner] = useState<string | null>(null);
 
   // Event listeners need the latest token without re-subscribing
   const tokenRef = useRef<string | null>(null);
@@ -436,6 +441,63 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     [openCapture, refresh]
   );
 
+  const instantCaptureFile = useCallback(
+    async (file: File) => {
+      const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+      const isImg = file.type.startsWith('image/');
+      if (!isImg && !isPdf) return;
+      if (file.size > 12 * 1024 * 1024) return;
+
+      setInstantDropBanner(`Capturing "${file.name || 'pasted image'}"…`);
+      try {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () =>
+            typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Failed to read file'));
+          reader.onerror = () => reject(new Error('Failed to read file'));
+          reader.readAsDataURL(file);
+        });
+        await handleCreateCapture({
+          type: isPdf ? 'note' : 'screenshot',
+          title: file.name ? file.name.replace(/\.[^.]+$/, '') : undefined,
+          image_base64: dataUrl,
+          image_mime_type: file.type || (isPdf ? 'application/pdf' : 'image/png'),
+        });
+      } finally {
+        setInstantDropBanner(null);
+      }
+    },
+    [handleCreateCapture]
+  );
+
+  // Global Paste Anywhere (Ctrl+V an image on any page saves immediately with no form)
+  useEffect(() => {
+    function onGlobalPaste(e: ClipboardEvent) {
+      if (composerOpen || voiceOpen || searchOpen || authOpen) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      ) {
+        return;
+      }
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of items) {
+        if (item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) {
+            e.preventDefault();
+            void instantCaptureFile(file);
+            break;
+          }
+        }
+      }
+    }
+    window.addEventListener('paste', onGlobalPaste);
+    return () => window.removeEventListener('paste', onGlobalPaste);
+  }, [composerOpen, voiceOpen, searchOpen, authOpen, instantCaptureFile]);
+
   const trySampleScreenshot = useCallback(async () => {
     const res = await fetch('/sample-diagram.png');
     if (!res.ok) throw new Error('Could not load sample diagram.');
@@ -624,6 +686,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setComposerType(type);
       setComposerOpen(true);
     },
+    openVoice: () => setVoiceOpen(true),
     openSearch: () => setSearchOpen(true),
     openAuth: () => {
       setAuthInitialMode('signin');
@@ -633,6 +696,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     },
     openCapture,
     trySampleScreenshot,
+    instantCaptureFile,
     askMemories,
     createFlashcards,
     reviewFlashcard,
@@ -643,6 +707,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     <WorkspaceContext.Provider value={value}>
       {children}
 
+      {instantDropBanner && (
+        <div className="fixed bottom-5 right-5 z-50 rounded-2xl border border-accent/40 bg-navy px-4 py-3 text-sm font-semibold text-white shadow-xl">
+          {instantDropBanner}
+        </div>
+      )}
+
       <CaptureComposerModal
         open={composerOpen}
         initialType={composerType}
@@ -651,12 +721,30 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         onSubmit={handleCreateCapture}
       />
 
+      <VoiceCaptureModal
+        open={voiceOpen}
+        onClose={() => setVoiceOpen(false)}
+        onSubmit={async ({ title, transcript }) => {
+          await handleCreateCapture({
+            type: 'note',
+            title,
+            raw_content: transcript,
+          });
+        }}
+      />
+
       <SearchCommandModal
         open={searchOpen}
         notebooks={notebooks}
         onClose={() => setSearchOpen(false)}
         onSearch={(q, f) => runSemanticSearch(q, f, tokenRef.current)}
         onSelectCapture={(c) => openCapture(c.id)}
+        onOpenComposer={(t) => {
+          setComposerType(t ?? 'note');
+          setComposerOpen(true);
+        }}
+        onOpenVoice={() => setVoiceOpen(true)}
+        onToggleDarkMode={toggleDarkMode}
       />
 
       <AuthModal
