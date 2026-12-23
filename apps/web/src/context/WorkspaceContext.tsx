@@ -2,6 +2,7 @@
 
 import {
   createContext,
+  startTransition,
   useCallback,
   useContext,
   useEffect,
@@ -9,7 +10,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import type {
   AIHealthStatus,
   AIRuntimeSettings,
@@ -50,6 +51,7 @@ import { loadClientAISettings } from '@/lib/settings';
 import { isCaptureQueued, syncPendingCaptures } from '@/lib/sync-engine';
 
 const STAR_KEY = 'recallify:starred';
+const DARK_MODE_KEY = 'recallify:dark_mode';
 
 interface WorkspaceValue {
   captures: LocalCapture[];
@@ -76,6 +78,8 @@ interface WorkspaceValue {
 
   starred: Set<string>;
   toggleStar: (id: string) => void;
+  darkMode: boolean;
+  toggleDarkMode: () => void;
 
   refresh: () => Promise<void>;
   syncNow: () => Promise<void>;
@@ -110,11 +114,13 @@ export function useWorkspace(): WorkspaceValue {
 
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
 
   const [captures, setCaptures] = useState<LocalCapture[]>([]);
   const [notebooks, setNotebooks] = useState<Notebook[]>([]);
   const [flashcards, setFlashcards] = useState<LocalFlashcard[]>([]);
   const [loading, setLoading] = useState(true);
+  const [darkMode, setDarkMode] = useState(false);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [dbConfigured, setDbConfigured] = useState(false);
@@ -190,8 +196,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     try {
       const raw = window.localStorage.getItem(STAR_KEY);
       if (raw) setStarred(new Set(JSON.parse(raw) as string[]));
+      const savedTheme = window.localStorage.getItem(DARK_MODE_KEY);
+      const prefersDark =
+        savedTheme === '1' ||
+        (savedTheme === null && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+      if (prefersDark) {
+        setDarkMode(true);
+        document.documentElement.classList.add('dark');
+      }
     } catch {
-      // Ignore unreadable favourites
+      // Ignore unreadable storage
     }
 
     async function init() {
@@ -368,10 +382,47 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const toggleDarkMode = useCallback(() => {
+    setDarkMode((prev) => {
+      const next = !prev;
+      if (typeof document !== 'undefined') {
+        document.documentElement.classList.toggle('dark', next);
+      }
+      try {
+        window.localStorage.setItem(DARK_MODE_KEY, next ? '1' : '0');
+      } catch {
+        // Ignore storage write failure
+      }
+      return next;
+    });
+  }, []);
+
+  const activeNotebookIdFromUrl = searchParams.get('notebook');
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const activeCap = activeCaptureId ? captures.find((c) => c.id === activeCaptureId) : null;
+    const tintNotebookId = activeNotebookIdFromUrl || activeCap?.notebook_id || null;
+    const tintHex = tintNotebookId ? notebookColors[tintNotebookId] : null;
+    document.documentElement.style.setProperty('--notebook-tint', tintHex || 'oklch(0.60 0.17 258)');
+  }, [activeNotebookIdFromUrl, activeCaptureId, captures, notebookColors]);
+
   const openCapture = useCallback(
     (id: string) => {
       setActiveCaptureId(id);
-      router.push(`/?capture=${encodeURIComponent(id)}`);
+      const nav = () => {
+        startTransition(() => {
+          router.push(`/?capture=${encodeURIComponent(id)}`);
+        });
+      };
+      const doc = typeof document !== 'undefined'
+        ? (document as Document & { startViewTransition?: (cb: () => void) => void })
+        : null;
+      if (doc?.startViewTransition) {
+        doc.startViewTransition(nav);
+      } else {
+        nav();
+      }
     },
     [router]
   );
@@ -559,6 +610,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setActiveCaptureId,
     starred,
     toggleStar,
+    darkMode,
+    toggleDarkMode,
     refresh: () => refresh(),
     syncNow,
     saveCapture,

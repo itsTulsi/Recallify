@@ -1,35 +1,87 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme inline {
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
 @theme {
-  /* Navy sidebar */
-  --color-side: #0E1B34;
-  --color-side-hi: #22345A;
-  /* Primary buttons and active tabs */
-  --color-navy: #14264A;
-  --color-navy-hi: #1E3668;
-  /* Light workspace */
-  --color-canvas: #F4F6FA;
-  --color-line: #E2E8F0;
-  --color-ink: #0F172A;
-  --color-muted: #64748B;
-  /* Blue accent: selection, links, chips */
-  --color-accent: #2F6FEB;
-  --color-accent-soft: #E1ECFF;
-  --color-chip: #E6EEFB;
+  --color-side: var(--rf-side);
+  --color-side-hi: var(--rf-side-hi);
+  --color-navy: var(--rf-navy);
+  --color-navy-hi: var(--rf-navy-hi);
+  --color-canvas: var(--rf-canvas);
+  --color-line: var(--rf-line);
+  --color-ink: var(--rf-ink);
+  --color-muted: var(--rf-muted);
+  --color-accent: var(--rf-accent);
+  --color-accent-soft: var(--rf-accent-soft);
+  --color-chip: var(--rf-chip);
 }
 
 :root {
   color-scheme: light;
+  --notebook-tint: oklch(0.60 0.17 258);
+  --rf-side: #0E1B34;
+  --rf-side-hi: color-mix(in oklch, #1D3158 84%, var(--notebook-tint) 16%);
+  --rf-navy: #14264A;
+  --rf-navy-hi: #1E3668;
+  --rf-canvas: color-mix(in oklch, oklch(0.972 0.008 250) 93%, var(--notebook-tint) 7%);
+  --rf-surface: color-mix(in oklch, oklch(1 0 0) 98%, var(--notebook-tint) 2%);
+  --rf-line: color-mix(in oklch, oklch(0.90 0.012 250) 86%, var(--notebook-tint) 14%);
+  --rf-ink: oklch(0.20 0.03 260);
+  --rf-muted: oklch(0.52 0.03 255);
+  --rf-accent: color-mix(in oklch, oklch(0.56 0.20 258) 55%, var(--notebook-tint) 45%);
+  --rf-accent-soft: color-mix(in oklch, oklch(0.95 0.02 255) 82%, var(--notebook-tint) 18%);
+  --rf-chip: color-mix(in oklch, oklch(0.94 0.025 255) 82%, var(--notebook-tint) 18%);
+}
+
+html.dark {
+  color-scheme: dark;
+  --rf-side: oklch(0.14 0.025 262);
+  --rf-side-hi: color-mix(in oklch, oklch(0.24 0.035 262) 78%, var(--notebook-tint) 22%);
+  --rf-navy: color-mix(in oklch, oklch(0.32 0.07 258) 65%, var(--notebook-tint) 35%);
+  --rf-navy-hi: color-mix(in oklch, oklch(0.40 0.09 258) 65%, var(--notebook-tint) 35%);
+  --rf-canvas: color-mix(in oklch, oklch(0.16 0.018 260) 90%, var(--notebook-tint) 10%);
+  --rf-surface: color-mix(in oklch, oklch(0.205 0.02 260) 92%, var(--notebook-tint) 8%);
+  --rf-line: color-mix(in oklch, oklch(0.31 0.02 258) 82%, var(--notebook-tint) 18%);
+  --rf-ink: oklch(0.95 0.01 250);
+  --rf-muted: oklch(0.71 0.02 255);
+  --rf-accent: color-mix(in oklch, oklch(0.68 0.17 258) 55%, var(--notebook-tint) 45%);
+  --rf-accent-soft: color-mix(in oklch, oklch(0.26 0.04 258) 76%, var(--notebook-tint) 24%);
+  --rf-chip: color-mix(in oklch, oklch(0.25 0.03 258) 78%, var(--notebook-tint) 22%);
 }
 
 body {
   background: var(--color-canvas);
   color: var(--color-ink);
   -webkit-font-smoothing: antialiased;
+  transition: background-color 220ms ease, color 180ms ease;
+}
+
+/* Harmonize existing surface classes seamlessly in dark mode & notebook tinting */
+html.dark .bg-white {
+  background-color: var(--rf-surface);
+}
+html.dark .bg-slate-50,
+html.dark .bg-slate-100 {
+  background-color: color-mix(in oklch, oklch(0.23 0.02 260) 90%, var(--notebook-tint) 10%);
+}
+html.dark .border-slate-200,
+html.dark .border-slate-300 {
+  border-color: var(--rf-line);
+}
+html.dark .text-slate-600,
+html.dark .text-slate-700,
+html.dark .text-slate-800 {
+  color: var(--rf-muted);
+}
+
+/* Native React <ViewTransition> morph curves */
+::view-transition-group(*) {
+  animation-duration: 340ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @layer base {
@@ -54,7 +106,6 @@ body {
   background: rgba(100, 116, 139, 0.6);
 }
 
-/* Sidebar scrollbars sit on navy */
 .on-navy::-webkit-scrollbar-thumb {
   background: rgba(148, 163, 184, 0.3);
 }

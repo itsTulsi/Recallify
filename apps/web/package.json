@@ -9,12 +9,17 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@ai-sdk/google": "^3.0.156",
+    "@ai-sdk/react": "^3.0.355",
     "@recallify/ai": "*",
     "@recallify/db": "*",
     "@recallify/shared": "*",
+    "ai": "^6.0.352",
+    "cmdk": "^1.1.1",
     "dexie": "^4.0.11",
     "katex": "^0.19.1",
     "lucide-react": "^0.475.0",
+    "motion": "^15.0.3",
     "next": "^15.2.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

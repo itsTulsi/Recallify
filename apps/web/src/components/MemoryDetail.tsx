@@ -9,6 +9,7 @@ import { captureImage, capturePdfSrc } from '@/lib/capture-ui';
 import { splitTroubleshooting } from '@/lib/markdown-sections';
 import { DetailWave } from './DetailWave';
 import { RichMarkdown } from './RichMarkdown';
+import { ViewTransitionWrap } from './ViewTransitionWrap';
 import {
   ArrowLeft,
   BookOpen,
@@ -464,21 +465,23 @@ function DetailBody({
           {hasMedia && (
             <div className="min-w-0 space-y-3">
               {imageSrc && (
-                <div className="relative rounded-2xl border border-line bg-white p-2 shadow-xs">
-                  <img
-                    src={imageSrc}
-                    alt={title}
-                    className="max-h-[440px] w-full rounded-xl bg-slate-50 object-contain"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setLightbox(true)}
-                    title="View full size"
-                    className="absolute right-4 top-4 rounded-lg border border-white/70 bg-slate-900/55 p-1.5 text-white backdrop-blur-sm transition hover:bg-slate-900/75"
-                  >
-                    <Maximize2 className="h-4 w-4" />
-                  </button>
-                </div>
+                <ViewTransitionWrap name={`capture-${capture.id}`}>
+                  <div className="relative rounded-2xl border border-line bg-white p-2 shadow-xs">
+                    <img
+                      src={imageSrc}
+                      alt={title}
+                      className="max-h-[440px] w-full rounded-xl bg-slate-50 object-contain"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setLightbox(true)}
+                      title="View full size"
+                      className="absolute right-4 top-4 rounded-lg border border-white/70 bg-slate-900/55 p-1.5 text-white backdrop-blur-sm transition hover:bg-slate-900/75"
+                    >
+                      <Maximize2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                </ViewTransitionWrap>
               )}
 
               {pdfSrc && (

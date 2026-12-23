@@ -18,9 +18,11 @@ import {
   LogIn,
   Menu,
   Monitor,
+  Moon,
   Search,
   Settings,
   Sparkles,
+  Sun,
   UserCheck,
   WifiOff,
 } from 'lucide-react';
@@ -41,6 +43,8 @@ export function TopBar({ onOpenMenu }: { onOpenMenu: () => void }) {
     needsVisionCount,
     dueFlashcardsCount,
     aiBadgeText,
+    darkMode,
+    toggleDarkMode,
     syncNow,
   } = useWorkspace();
   const [bellOpen, setBellOpen] = useState(false);
@@ -314,6 +318,16 @@ export function TopBar({ onOpenMenu }: { onOpenMenu: () => void }) {
             </>
           )}
         </div>
+
+        <button
+          type="button"
+          onClick={toggleDarkMode}
+          title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+          aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+          className="shrink-0 rounded-xl p-2 text-ink transition hover:bg-canvas"
+        >
+          {darkMode ? <Sun className="h-5 w-5" strokeWidth={1.6} /> : <Moon className="h-5 w-5" strokeWidth={1.6} />}
+        </button>
 
         <Link
           href="/settings"

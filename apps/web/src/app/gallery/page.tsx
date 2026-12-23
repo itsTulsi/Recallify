@@ -8,9 +8,10 @@ import {
   type DateFilterValue,
 } from '@recallify/shared';
 import { DateFilterPopover, EMPTY_DATE_FILTER } from '@/components/DateFilterControl';
+import { ViewTransitionWrap } from '@/components/ViewTransitionWrap';
 import { useWorkspace } from '@/context/WorkspaceContext';
-import { captureImage, captureSnippet, TYPE_META } from '@/lib/capture-ui';
-import { ArrowDown, ArrowUp, BookOpen, Clock, Image as ImageIcon, Plus, Search } from 'lucide-react';
+import { captureImage, captureSnippet, isPdfCapture, TYPE_META } from '@/lib/capture-ui';
+import { ArrowDown, ArrowUp, BookOpen, Clock, FileText, Image as ImageIcon, Plus, Search, Sparkles } from 'lucide-react';
 
 function getLocalDateKey(iso: string): string {
   const dt = new Date(iso);
@@ -208,43 +209,63 @@ export default function GalleryPage() {
             {groups.map((group) => (
               <section key={group.key}>
                 <h2 className="mb-3 text-sm font-semibold text-muted">{group.label}</h2>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+                <div className="columns-1 gap-4 sm:columns-2 lg:columns-3 2xl:columns-4">
                   {group.items.map((cap) => {
                     const meta = TYPE_META[cap.type];
                     const TypeIcon = meta.icon;
                     const img = captureImage(cap);
+                    const pdf = isPdfCapture(cap);
                     const snippet = captureSnippet(cap);
 
                     return (
                       <article
                         key={cap.id}
                         onClick={() => openCapture(cap.id)}
-                        className="group flex cursor-pointer flex-col overflow-hidden rounded-2xl border border-line bg-white transition hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md"
+                        className="group relative mb-4 flex break-inside-avoid cursor-pointer flex-col overflow-hidden rounded-2xl border border-line bg-white transition duration-200 hover:-translate-y-0.5 hover:border-accent/60 hover:shadow-lg"
                       >
                         {img ? (
-                          <div className="relative h-44 bg-slate-100">
-                            <img src={img} alt="" className="h-full w-full object-cover object-top" />
-                            <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-lg bg-white/95 px-2.5 py-1 text-[13px] font-medium text-accent shadow-xs">
-                              <TypeIcon className="h-3.5 w-3.5" />
-                              {meta.label}
-                            </span>
-                          </div>
+                          <ViewTransitionWrap name={`capture-${cap.id}`}>
+                            <div className="relative overflow-hidden bg-slate-100">
+                              <img
+                                src={img}
+                                alt={cap.title}
+                                className="max-h-80 w-full object-cover object-top transition duration-300 group-hover:scale-[1.03]"
+                              />
+                              <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-lg bg-white/95 px-2.5 py-1 text-[13px] font-medium text-accent shadow-xs">
+                                <TypeIcon className="h-3.5 w-3.5" />
+                                {meta.label}
+                              </span>
+                              {snippet && (
+                                <div className="pointer-events-none absolute inset-x-0 bottom-0 translate-y-1 bg-gradient-to-t from-slate-950/90 via-slate-950/65 to-transparent p-3 pt-10 opacity-0 transition duration-200 group-hover:translate-y-0 group-hover:opacity-100">
+                                  <div className="mb-1 inline-flex items-center gap-1 text-[11px] font-semibold text-sky-300">
+                                    <Sparkles className="h-3 w-3" />
+                                    AI Study Preview
+                                  </div>
+                                  <p className="line-clamp-3 text-xs leading-relaxed text-white/95">{snippet}</p>
+                                </div>
+                              )}
+                            </div>
+                          </ViewTransitionWrap>
                         ) : (
-                          <div className="flex items-center px-4 pt-4">
+                          <div className="flex items-center justify-between px-4 pt-4">
                             <span className="inline-flex items-center gap-1.5 rounded-lg bg-chip px-2.5 py-1 text-[13px] font-medium text-accent">
-                              <TypeIcon className="h-3.5 w-3.5" />
-                              {meta.label}
+                              {pdf ? <FileText className="h-3.5 w-3.5" /> : <TypeIcon className="h-3.5 w-3.5" />}
+                              {pdf ? 'PDF Slides' : meta.label}
                             </span>
                           </div>
                         )}
 
                         <div className="flex flex-1 flex-col gap-2 p-4">
-                          <h3 className="line-clamp-2 text-[16px] font-bold leading-snug text-ink">{cap.title}</h3>
-                          {snippet && <p className="line-clamp-3 text-sm leading-snug text-slate-600">{snippet}</p>}
+                          <h3 className="text-[16px] font-bold leading-snug text-ink">{cap.title}</h3>
+                          {snippet && (
+                            <p className={img ? 'line-clamp-2 text-sm leading-snug text-slate-600' : 'line-clamp-5 text-sm leading-snug text-slate-600'}>
+                              {snippet}
+                            </p>
+                          )}
 
                           {cap.key_concepts.length > 0 && (
                             <div className="flex flex-wrap gap-1.5">
-                              {cap.key_concepts.slice(0, 3).map((concept) => (
+                              {cap.key_concepts.slice(0, 4).map((concept) => (
                                 <span
                                   key={concept}
                                   className="max-w-[140px] truncate rounded-full bg-chip px-2.5 py-0.5 text-xs text-slate-700"
@@ -252,8 +273,8 @@ export default function GalleryPage() {
                                   {concept}
                                 </span>
                               ))}
-                              {cap.key_concepts.length > 3 && (
-                                <span className="px-1 text-xs text-muted">+{cap.key_concepts.length - 3}</span>
+                              {cap.key_concepts.length > 4 && (
+                                <span className="px-1 text-xs text-muted">+{cap.key_concepts.length - 4}</span>
                               )}
                             </div>
                           )}
