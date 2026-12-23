@@ -486,7 +486,7 @@ function DetailBody({
                             <svg
                               viewBox="0 0 1000 1000"
                               preserveAspectRatio="none"
-                              className="absolute inset-0 h-full w-full"
+                              className="pointer-events-none absolute inset-0 h-full w-full"
                             >
                               {regions.map((r, idx) => {
                                 const [ymin, xmin, ymax, xmax] = r.box_2d;
@@ -506,14 +506,7 @@ function DetailBody({
                                   : `${stroke}18`;
 
                                 return (
-                                  <g
-                                    key={`${r.label}-${idx}`}
-                                    className="cursor-pointer"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setActiveRegionIdx(selected ? null : idx);
-                                    }}
-                                  >
+                                  <g key={`${r.label}-${idx}`}>
                                     <rect
                                       x={xmin}
                                       y={ymin}
@@ -540,7 +533,7 @@ function DetailBody({
                               })}
                             </svg>
 
-                            {/* CSS Anchor Positioning targets */}
+                            {/* Accessible CSS Anchor Positioning buttons above SVG */}
                             {regions.map((r, idx) => {
                               const [ymin, xmin, ymax, xmax] = r.box_2d;
                               return (
@@ -548,7 +541,10 @@ function DetailBody({
                                   key={`anchor-${idx}`}
                                   type="button"
                                   aria-label={`Inspect ${r.label}`}
-                                  onClick={() => setActiveRegionIdx(activeRegionIdx === idx ? null : idx)}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setActiveRegionIdx(activeRegionIdx === idx ? null : idx);
+                                  }}
                                   style={
                                     {
                                       top: `${ymin / 10}%`,
@@ -558,7 +554,7 @@ function DetailBody({
                                       anchorName: `--rf-region-${idx}`,
                                     } as React.CSSProperties
                                   }
-                                  className="pointer-events-none absolute bg-transparent"
+                                  className="absolute z-10 cursor-pointer rounded-md bg-transparent focus-visible:ring-2 focus-visible:ring-accent"
                                 />
                               );
                             })}

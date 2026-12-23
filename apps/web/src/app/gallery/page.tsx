@@ -221,31 +221,31 @@ export default function GalleryPage() {
                       <article
                         key={cap.id}
                         onClick={() => openCapture(cap.id)}
-                        className="group relative mb-4 flex break-inside-avoid cursor-pointer flex-col overflow-hidden rounded-2xl border border-line bg-white transition duration-200 hover:-translate-y-0.5 hover:border-accent/60 hover:shadow-lg"
+                        className="group relative mb-4 inline-block w-full break-inside-avoid cursor-pointer overflow-hidden rounded-2xl border border-line bg-white align-top transition duration-200 hover:-translate-y-0.5 hover:border-accent/60 hover:shadow-lg"
                       >
                         {img ? (
-                          <ViewTransitionWrap name={`capture-${cap.id}`}>
-                            <div className="relative overflow-hidden bg-slate-100">
+                          <div className="relative overflow-hidden bg-slate-100">
+                            <ViewTransitionWrap name={`capture-${cap.id}`}>
                               <img
                                 src={img}
                                 alt={cap.title}
-                                className="max-h-80 w-full object-cover object-top transition duration-300 group-hover:scale-[1.03]"
+                                className="block max-h-80 w-full object-cover object-top transition duration-300 group-hover:scale-[1.03]"
                               />
-                              <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-lg bg-white/95 px-2.5 py-1 text-[13px] font-medium text-accent shadow-xs">
-                                <TypeIcon className="h-3.5 w-3.5" />
-                                {meta.label}
-                              </span>
-                              {snippet && (
-                                <div className="pointer-events-none absolute inset-x-0 bottom-0 translate-y-1 bg-gradient-to-t from-slate-950/90 via-slate-950/65 to-transparent p-3 pt-10 opacity-0 transition duration-200 group-hover:translate-y-0 group-hover:opacity-100">
-                                  <div className="mb-1 inline-flex items-center gap-1 text-[11px] font-semibold text-sky-300">
-                                    <Sparkles className="h-3 w-3" />
-                                    AI Study Preview
-                                  </div>
-                                  <p className="line-clamp-3 text-xs leading-relaxed text-white/95">{snippet}</p>
+                            </ViewTransitionWrap>
+                            <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-lg bg-white/95 px-2.5 py-1 text-[13px] font-medium text-accent shadow-xs">
+                              <TypeIcon className="h-3.5 w-3.5" />
+                              {meta.label}
+                            </span>
+                            {snippet && (
+                              <div className="pointer-events-none absolute inset-x-0 bottom-0 translate-y-1 bg-gradient-to-t from-slate-950/90 via-slate-950/65 to-transparent p-3 pt-10 opacity-0 transition duration-200 group-hover:translate-y-0 group-hover:opacity-100">
+                                <div className="mb-1 inline-flex items-center gap-1 text-[11px] font-semibold text-sky-300">
+                                  <Sparkles className="h-3 w-3" />
+                                  AI Study Preview
                                 </div>
-                              )}
-                            </div>
-                          </ViewTransitionWrap>
+                                <p className="line-clamp-3 text-xs leading-relaxed text-white/95">{snippet}</p>
+                              </div>
+                            )}
+                          </div>
                         ) : (
                           <div className="flex items-center justify-between px-4 pt-4">
                             <span className="inline-flex items-center gap-1.5 rounded-lg bg-chip px-2.5 py-1 text-[13px] font-medium text-accent">

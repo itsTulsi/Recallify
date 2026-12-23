@@ -211,8 +211,8 @@ export function MemoryList({
                 onClick={() => onSelect(cap.id)}
                 className={`cursor-pointer rounded-2xl border bg-white p-4 transition ${
                   active
-                    ? 'border-[#3B82F6] bg-linear-to-br from-[#EAF2FF] to-[#D6E6FF] shadow-[0_8px_20px_-10px_rgba(59,130,246,0.55)] ring-1 ring-[#3B82F6]'
-                    : 'border-line hover:border-[#BFD3F5] hover:bg-[#F5F8FF] hover:shadow-sm'
+                    ? 'border-accent bg-accent-soft shadow-sm ring-1 ring-accent'
+                    : 'border-line hover:border-accent/50 hover:bg-accent-soft/40 hover:shadow-sm'
                 }`}
               >
                 <div className="flex items-start gap-3">
