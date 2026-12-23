@@ -12,7 +12,18 @@ export const TYPE_META: Record<
   note: { label: 'Note', icon: FileText },
 };
 
+export function isPdfCapture(cap: Pick<LocalCapture, 'screenshot_url' | 'image_data_url' | 'screenshot_path'>): boolean {
+  const src = cap.screenshot_url || cap.image_data_url || cap.screenshot_path || '';
+  return src.startsWith('data:application/pdf') || /\.pdf(\?|$)/i.test(src);
+}
+
+export function capturePdfSrc(cap: LocalCapture): string | null {
+  if (!isPdfCapture(cap)) return null;
+  return cap.screenshot_url || cap.image_data_url || null;
+}
+
 export function captureImage(cap: LocalCapture): string | null {
+  if (isPdfCapture(cap)) return null;
   return cap.screenshot_url || cap.image_data_url || null;
 }
 

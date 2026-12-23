@@ -14,6 +14,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setDrawerOpen(false);
   }, [pathname]);
 
+  if (pathname?.startsWith('/shared/')) {
+    return <div className="min-h-dvh bg-canvas text-ink">{children}</div>;
+  }
+
   return (
     <div className="flex h-dvh overflow-hidden bg-canvas text-ink">
       <div className="hidden h-full md:flex">

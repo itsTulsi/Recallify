@@ -93,12 +93,14 @@ export async function runHeuristicFallback(params: {
 
   if (params.imageBase64) {
     needsVisualAnalysis = true;
-    try {
-      const runner = params.ocrRunner ?? runTesseractOCR;
-      const extracted = await runner(params.imageBase64);
-      ocrText = extracted || null;
-    } catch {
-      ocrText = null;
+    if (!params.imageBase64.startsWith('data:application/pdf')) {
+      try {
+        const runner = params.ocrRunner ?? runTesseractOCR;
+        const extracted = await runner(params.imageBase64);
+        ocrText = extracted || null;
+      } catch {
+        ocrText = null;
+      }
     }
   }
 

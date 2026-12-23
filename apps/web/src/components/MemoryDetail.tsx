@@ -5,7 +5,7 @@ import Link from 'next/link';
 import type { Notebook } from '@recallify/shared';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import type { LocalCapture } from '@/lib/local-db';
-import { captureImage } from '@/lib/capture-ui';
+import { captureImage, capturePdfSrc } from '@/lib/capture-ui';
 import { splitTroubleshooting } from '@/lib/markdown-sections';
 import { DetailWave } from './DetailWave';
 import { RichMarkdown } from './RichMarkdown';
@@ -124,6 +124,8 @@ function DetailBody({
   const [toast, setToast] = useState<string | null>(null);
 
   const imageSrc = captureImage(capture);
+  const pdfSrc = capturePdfSrc(capture);
+  const hasMedia = Boolean(imageSrc || pdfSrc);
 
   const dirty =
     title !== capture.title ||
@@ -454,28 +456,62 @@ function DetailBody({
 
         <div
           className={
-            imageSrc
+            hasMedia
               ? 'mt-6 grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]'
               : 'mt-6 max-w-4xl space-y-5'
           }
         >
-          {imageSrc && (
+          {hasMedia && (
             <div className="min-w-0 space-y-3">
-              <div className="relative rounded-2xl border border-line bg-white p-2 shadow-xs">
-                <img
-                  src={imageSrc}
-                  alt={title}
-                  className="max-h-[440px] w-full rounded-xl bg-slate-50 object-contain"
-                />
-                <button
-                  type="button"
-                  onClick={() => setLightbox(true)}
-                  title="View full size"
-                  className="absolute right-4 top-4 rounded-lg border border-white/70 bg-slate-900/55 p-1.5 text-white backdrop-blur-sm transition hover:bg-slate-900/75"
-                >
-                  <Maximize2 className="h-4 w-4" />
-                </button>
-              </div>
+              {imageSrc && (
+                <div className="relative rounded-2xl border border-line bg-white p-2 shadow-xs">
+                  <img
+                    src={imageSrc}
+                    alt={title}
+                    className="max-h-[440px] w-full rounded-xl bg-slate-50 object-contain"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setLightbox(true)}
+                    title="View full size"
+                    className="absolute right-4 top-4 rounded-lg border border-white/70 bg-slate-900/55 p-1.5 text-white backdrop-blur-sm transition hover:bg-slate-900/75"
+                  >
+                    <Maximize2 className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
+
+              {pdfSrc && (
+                <div className="overflow-hidden rounded-2xl border border-line bg-white shadow-xs">
+                  <div className="flex items-center justify-between border-b border-line bg-canvas px-4 py-2.5 text-xs font-semibold text-navy">
+                    <span>PDF Lecture Slides / Document</span>
+                    <a
+                      href={pdfSrc}
+                      download={`${title.replace(/[^a-z0-9]+/gi, '-').toLowerCase() || 'slides'}.pdf`}
+                      className="text-accent hover:underline"
+                    >
+                      Download PDF
+                    </a>
+                  </div>
+                  <object
+                    data={pdfSrc}
+                    type="application/pdf"
+                    className="h-[420px] w-full bg-slate-50"
+                  >
+                    <div className="p-6 text-center text-sm text-muted">
+                      PDF preview unavailable inline.{' '}
+                      <a
+                        href={pdfSrc}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-semibold text-accent hover:underline"
+                      >
+                        Open PDF
+                      </a>
+                    </div>
+                  </object>
+                </div>
+              )}
 
               {capture.extracted_text && (
                 <>

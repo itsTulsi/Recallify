@@ -60,7 +60,7 @@ export async function POST(request: Request) {
     let screenshotPath = input.screenshot_path ?? null;
 
     if (input.image_base64) {
-      const cleanBase64 = input.image_base64.replace(/^data:image\/[a-zA-Z+]+;base64,/, '');
+      const cleanBase64 = input.image_base64.replace(/^data:[^;]+;base64,/, '');
       const bytes = Uint8Array.from(Buffer.from(cleanBase64, 'base64'));
       screenshotPath = await saveScreenshotFile(
         auth.userId,

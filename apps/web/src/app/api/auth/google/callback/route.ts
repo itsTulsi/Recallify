@@ -1,8 +1,7 @@
 import { ipv4Fetch } from '@/lib/node-dns';
 import { NextResponse } from 'next/server';
 import { ensureDatabaseSchema, isDatabaseConfigured, upsertGoogleUser } from '@recallify/db';
-import { attachSessionCookie } from '@/lib/auth-helpers';
-import { GOOGLE_OAUTH_STATE_COOKIE } from '../route';
+import { attachSessionCookie, GOOGLE_OAUTH_STATE_COOKIE } from '@/lib/auth-helpers';
 
 function extractCookie(header: string | null, name: string): string | null {
   if (!header) return null;

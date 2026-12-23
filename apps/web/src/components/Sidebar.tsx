@@ -14,12 +14,14 @@ import {
   FileText,
   Folder,
   Globe,
+  GraduationCap,
   Highlighter,
   Image as ImageIcon,
   Layers,
   MessageSquareText,
   Plus,
   ScanLine,
+  Share2,
   Smartphone,
   Tag,
   Trash2,
@@ -60,6 +62,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     openComposer,
     createNotebook,
     deleteNotebook,
+    shareNotebook,
     saveCapture,
   } = useWorkspace();
 
@@ -68,6 +71,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const [nbName, setNbName] = useState('');
   const [addingTag, setAddingTag] = useState(false);
   const [tagName, setTagName] = useState('');
+  const [shareToast, setShareToast] = useState<string | null>(null);
 
   const onWorkspace = pathname === '/';
   const typeParam = params.get('type') ?? 'all';
@@ -225,6 +229,16 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             )}
           </Link>
           <Link
+            href="/exam"
+            onClick={onNavigate}
+            className={`${itemBase} ${pathname === '/exam' ? itemOn : itemOff}`}
+          >
+            <span className="flex items-center gap-3">
+              <GraduationCap className="h-5 w-5 shrink-0" strokeWidth={1.8} />
+              Exam Mode
+            </span>
+          </Link>
+          <Link
             href="/share"
             onClick={onNavigate}
             className={`${itemBase} ${pathname === '/share' ? itemOn : itemOff}`}
@@ -273,6 +287,11 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           )}
 
           <div className="space-y-0.5">
+            {shareToast && (
+              <div className="mb-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white">
+                {shareToast}
+              </div>
+            )}
             {notebooks.length === 0 && !creatingNb && (
               <p className="px-3 py-2 text-sm text-slate-500">No notebooks yet.</p>
             )}
@@ -297,6 +316,24 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                       {countsByNotebook[nb.id] ?? 0}
                     </span>
                   </Link>
+                  <button
+                    type="button"
+                    title={nb.is_public ? `Copy public link (${nb.name})` : `Share ${nb.name} with classmates`}
+                    onClick={async () => {
+                      const path = await shareNotebook(nb.id, true);
+                      if (path && typeof window !== 'undefined') {
+                        const full = `${window.location.origin}${path}`;
+                        await navigator.clipboard?.writeText(full).catch(() => undefined);
+                        setShareToast(`Copied share link for ${nb.name}!`);
+                        setTimeout(() => setShareToast(null), 2600);
+                      }
+                    }}
+                    className={`absolute right-8 top-1/2 hidden -translate-y-1/2 rounded-md p-1 transition hover:bg-white/10 group-hover/nb:block ${
+                      nb.is_public ? 'text-emerald-300' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Share2 className="h-4 w-4" />
+                  </button>
                   <button
                     type="button"
                     title={`Delete ${nb.name}`}

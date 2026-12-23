@@ -1,7 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { NextResponse } from 'next/server';
-
-export const GOOGLE_OAUTH_STATE_COOKIE = 'recallify_google_state';
+import { GOOGLE_OAUTH_STATE_COOKIE } from '@/lib/auth-helpers';
 
 export async function GET(request: Request) {
   const clientId = process.env.GOOGLE_CLIENT_ID;

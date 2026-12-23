@@ -28,11 +28,13 @@ export async function saveScreenshotFile(
   bytes: Uint8Array,
   mimeType = 'image/png'
 ): Promise<string> {
-  const ext = mimeType.includes('jpeg') || mimeType.includes('jpg')
-    ? 'jpg'
-    : mimeType.includes('webp')
-      ? 'webp'
-      : 'png';
+  const ext = mimeType.includes('pdf')
+    ? 'pdf'
+    : mimeType.includes('jpeg') || mimeType.includes('jpg')
+      ? 'jpg'
+      : mimeType.includes('webp')
+        ? 'webp'
+        : 'png';
 
   const relPath = `${userId}/${captureId}.${ext}`;
   const target = resolveSafePath(relPath);
@@ -50,14 +52,23 @@ export async function readScreenshotFile(
     return null;
   }
 
+  return readFileByRelativePath(cleaned);
+}
+
+export async function readFileByRelativePath(
+  relativePath: string
+): Promise<{ bytes: Buffer; mimeType: string } | null> {
+  const cleaned = relativePath.replace(/^\/+/, '');
   try {
     const target = resolveSafePath(cleaned);
     const bytes = await readFile(target);
-    const mimeType = cleaned.endsWith('.jpg')
-      ? 'image/jpeg'
-      : cleaned.endsWith('.webp')
-        ? 'image/webp'
-        : 'image/png';
+    const mimeType = cleaned.endsWith('.pdf')
+      ? 'application/pdf'
+      : cleaned.endsWith('.jpg')
+        ? 'image/jpeg'
+        : cleaned.endsWith('.webp')
+          ? 'image/webp'
+          : 'image/png';
     return { bytes, mimeType };
   } catch {
     return null;

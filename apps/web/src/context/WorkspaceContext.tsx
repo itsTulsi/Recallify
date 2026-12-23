@@ -84,6 +84,7 @@ interface WorkspaceValue {
   reanalyze: (capture: LocalCapture) => Promise<void>;
   createNotebook: (name: string) => Promise<void>;
   deleteNotebook: (id: string) => Promise<void>;
+  shareNotebook: (notebookId: string, isPublic: boolean) => Promise<string | null>;
 
   openComposer: (type?: CaptureType) => void;
   openSearch: () => void;
@@ -456,6 +457,28 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     [isOnline, refresh]
   );
 
+  const shareNotebook = useCallback(
+    async (notebookId: string, isPublic: boolean): Promise<string | null> => {
+      if (!tokenRef.current) {
+        setAuthOpen(true);
+        return null;
+      }
+      const res = await fetch('/api/notebooks/share', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${tokenRef.current}`,
+        },
+        body: JSON.stringify({ notebook_id: notebookId, is_public: isPublic }),
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { notebook: Notebook; sharePath?: string | null };
+      await refresh();
+      return data.sharePath ?? null;
+    },
+    [refresh]
+  );
+
   const saveCapture = useCallback(
     async (id: string, updates: Partial<LocalCapture>) => {
       await updateCaptureRecord(id, updates, tokenRef.current);
@@ -543,6 +566,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     reanalyze,
     createNotebook,
     deleteNotebook,
+    shareNotebook,
     openComposer: (type = 'note') => {
       setComposerType(type);
       setComposerOpen(true);

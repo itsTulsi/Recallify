@@ -6,6 +6,7 @@ export interface AnalysisPromptInput {
   textContent?: string | null;
   sourceUrl?: string | null;
   hasImage: boolean;
+  imageMimeType?: string | null;
   existingNotebooks: string[];
 }
 
@@ -31,13 +32,20 @@ EXPLANATION, LATEX & ERROR-FIX REQUIREMENTS:
     "### Troubleshooting & Fix Suggestions"
     explaining the likely root cause and giving concrete, actionable steps, code snippets, or commands to fix it.`;
 
-  const imageInstructions = input.hasImage
+  const isPdf = input.imageMimeType?.includes('pdf') ?? false;
+  const imageInstructions = isPdf
     ? `
+PDF & LECTURE SLIDE UNDERSTANDING REQUIREMENTS (CRITICAL):
+- This upload is a PDF document or lecture slide deck. Read ALL pages, diagrams, charts, tables, and formulas carefully.
+- In "visual_explanation", write a structured slide-by-slide / section-by-section study guide with key formulas rendered in LaTeX ($...$ / $$...$$), core definitions, and important takeaways.
+- In "ocr_text", extract key verbatim headings, formulas, and slide text.`
+    : input.hasImage
+      ? `
 IMAGE UNDERSTANDING REQUIREMENTS (CRITICAL):
 - Do NOT limit yourself to OCR text extraction. Carefully study the entire image: diagrams, architecture flows, charts/graphs, UI screens, code editors, terminal output, tables, handwritten/typeset equations, or scenes.
 - In "visual_explanation", write a thorough, structured Markdown explanation of what the image depicts, how components relate, any formulas/equations rendered in LaTeX ($...$ / $$...$$), and if the image shows an error or bug, include "### Troubleshooting & Fix Suggestions" with concrete steps to resolve it.
 - In "ocr_text", transcribe any visible text, labels, headings, error messages, or code verbatim. If there is no readable text in the image, set "ocr_text" to null.`
-    : `
+      : `
 - Set "visual_explanation" to null and "ocr_text" to null (unless raw text is already supplied separately).`;
 
   const truncatedText = (input.textContent ?? '').trim().slice(0, 14000);

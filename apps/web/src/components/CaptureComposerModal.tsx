@@ -8,6 +8,7 @@ import {
   Camera,
   Crop,
   FileText,
+  FileUp,
   Globe,
   Highlighter,
   Loader2,
@@ -15,6 +16,8 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+
+type ComposerMode = CaptureType | 'pdf';
 
 interface CaptureComposerModalProps {
   open: boolean;
@@ -24,10 +27,11 @@ interface CaptureComposerModalProps {
   onSubmit: (payload: CreateCapturePayload) => Promise<void>;
 }
 
-const TABS: Array<{ type: CaptureType; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+const TABS: Array<{ type: ComposerMode; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { type: 'note', label: 'Quick Note', icon: FileText },
-  { type: 'screenshot', label: 'Screenshot / Image', icon: Camera },
-  { type: 'webpage', label: 'Webpage URL', icon: Globe },
+  { type: 'screenshot', label: 'Screenshot', icon: Camera },
+  { type: 'pdf', label: 'PDF / Slides', icon: FileUp },
+  { type: 'webpage', label: 'Webpage', icon: Globe },
   { type: 'highlight', label: 'Highlight', icon: Highlighter },
 ];
 
@@ -38,7 +42,8 @@ export function CaptureComposerModal({
   onClose,
   onSubmit,
 }: CaptureComposerModalProps) {
-  const [type, setType] = useState<CaptureType>(initialType ?? 'note');
+  const [mode, setMode] = useState<ComposerMode>(initialType ?? 'note');
+  const [pdfFileName, setPdfFileName] = useState<string>('');
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [sourceUrl, setSourceUrl] = useState('');
@@ -54,7 +59,7 @@ export function CaptureComposerModal({
 
   useEffect(() => {
     if (open && initialType) {
-      setType(initialType);
+      setMode(initialType);
     }
   }, [open, initialType]);
 
@@ -67,7 +72,7 @@ export function CaptureComposerModal({
         if (item.type.startsWith('image/')) {
           const file = item.getAsFile();
           if (!file) continue;
-          setType('screenshot');
+          setMode('screenshot');
           readFileAsDataUrl(file);
         }
       }
@@ -79,11 +84,19 @@ export function CaptureComposerModal({
   if (!open) return null;
 
   function readFileAsDataUrl(file: File) {
+    if (file.size > 12 * 1024 * 1024) {
+      setError('File exceeds 12 MB limit.');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
         setImageBase64(reader.result);
-        setImageMimeType(file.type || 'image/png');
+        setImageMimeType(file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/png'));
+        if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+          setPdfFileName(file.name);
+          if (!title) setTitle(file.name.replace(/\.pdf$/i, ''));
+        }
       }
     };
     reader.readAsDataURL(file);
@@ -117,7 +130,7 @@ export function CaptureComposerModal({
       if (ctx) {
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         setCapturedFrame(canvas.toDataURL('image/png'));
-        setType('screenshot');
+        setMode('screenshot');
         setRegionOpen(true);
       }
     } catch (err) {
@@ -154,7 +167,7 @@ export function CaptureComposerModal({
     try {
       const data = await fetchFromSourceUrl(sourceUrl.trim());
       if (data.kind === 'image' && data.imageBase64) {
-        setType('screenshot');
+        setMode('screenshot');
         setImageBase64(data.imageBase64);
         setImageMimeType(data.imageMimeType || 'image/png');
         setContent('');
@@ -174,7 +187,7 @@ export function CaptureComposerModal({
     e.preventDefault();
     setError(null);
 
-    let finalType = type;
+    let finalType: CaptureType = mode === 'pdf' ? 'note' : mode;
     let finalImageBase64 = imageBase64;
     let finalImageMime = imageMimeType;
     let finalTitle = title.trim();
@@ -183,11 +196,15 @@ export function CaptureComposerModal({
 
     const looksLikeImageUrl = /\.(png|jpe?g|webp|gif|bmp)(\?.*)?$/i.test(trimmedUrl);
 
+    if (mode === 'pdf' && !finalImageBase64) {
+      setError('Please choose a PDF lecture deck or document to upload.');
+      return;
+    }
     if (finalType === 'screenshot' && !finalImageBase64 && !trimmedUrl) {
       setError('Please upload, paste (Ctrl+V), enter an image URL, or capture a screen region.');
       return;
     }
-    if (finalType !== 'screenshot' && !finalContent && !trimmedUrl) {
+    if (mode !== 'pdf' && finalType !== 'screenshot' && !finalContent && !trimmedUrl) {
       setError('Please enter content or a URL to capture.');
       return;
     }
@@ -225,6 +242,7 @@ export function CaptureComposerModal({
       setSourceUrl('');
       setNotebookId('');
       setImageBase64(null);
+      setPdfFileName('');
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Capture failed');
@@ -253,55 +271,107 @@ export function CaptureComposerModal({
 
           <div className="p-6">
             {/* Mode Tabs */}
-            <div className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-5">
               {TABS.map(({ type: t, label, icon: Icon }) => (
                 <button
                   key={t}
                   type="button"
-                  onClick={() => setType(t)}
-                  className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
-                    type === t
+                  onClick={() => {
+                    setMode(t);
+                    setError(null);
+                  }}
+                  className={`flex items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold transition ${
+                    mode === t
                       ? 'border-[#2F6FEB] bg-[#14264A] text-white shadow-xs'
                       : 'border-[#CBD5E1]/30 bg-white/70 text-[#475569] hover:bg-white'
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" />
-                  {label}
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{label}</span>
                 </button>
               ))}
             </div>
 
             <form onSubmit={handleFormSubmit} className="space-y-4">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-[#475569]">
-                  Source URL {type === 'webpage' ? '(required for extraction)' : '(optional)'}
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="url"
-                    value={sourceUrl}
-                    onChange={(e) => setSourceUrl(e.target.value)}
-                    placeholder="https://..."
-                    className="flex-1 rounded-xl border border-[#CBD5E1]/40 bg-white/85 px-3 py-2 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:border-[#2F6FEB] focus:bg-white focus:outline-none"
-                  />
-                  {(type === 'webpage' || type === 'screenshot') && (
-                    <button
-                      type="button"
-                      disabled={extractingUrl || !sourceUrl}
-                      onClick={handleFetchUrl}
-                      className="rounded-xl bg-[#14264A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#243B6B] disabled:opacity-40"
-                    >
-                      {extractingUrl
-                        ? 'Fetching...'
-                        : type === 'screenshot'
-                          ? 'Fetch Image'
-                          : 'Fetch & Extract'}
-                    </button>
+              {mode !== 'pdf' && (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#475569]">
+                    Source URL {mode === 'webpage' ? '(required for extraction)' : '(optional)'}
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="url"
+                      value={sourceUrl}
+                      onChange={(e) => setSourceUrl(e.target.value)}
+                      placeholder="https://..."
+                      className="flex-1 rounded-xl border border-[#CBD5E1]/40 bg-white/85 px-3 py-2 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:border-[#2F6FEB] focus:bg-white focus:outline-none"
+                    />
+                    {(mode === 'webpage' || mode === 'screenshot') && (
+                      <button
+                        type="button"
+                        disabled={extractingUrl || !sourceUrl}
+                        onClick={handleFetchUrl}
+                        className="rounded-xl bg-[#14264A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#243B6B] disabled:opacity-40"
+                      >
+                        {extractingUrl
+                          ? 'Fetching...'
+                          : mode === 'screenshot'
+                            ? 'Fetch Image'
+                            : 'Fetch & Extract'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {mode === 'pdf' && (
+                <div className="space-y-2.5">
+                  <label className="block text-xs font-semibold text-[#475569]">
+                    Upload Lecture Slides or PDF Document (up to 12 MB)
+                  </label>
+                  {imageBase64 && imageMimeType.includes('pdf') ? (
+                    <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-300 bg-slate-50 px-4 py-3">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <FileUp className="h-5 w-5 shrink-0 text-[#2F6FEB]" />
+                        <span className="truncate text-sm font-semibold text-[#0F172A]">
+                          {pdfFileName || 'lecture-slides.pdf'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setImageBase64(null);
+                          setPdfFileName('');
+                        }}
+                        className="rounded-lg bg-[#14264A] px-2.5 py-1 text-xs font-medium text-white hover:bg-rose-700"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  ) : (
+                    <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-[#CBD5E1]/60 bg-white/70 py-8 text-center transition hover:border-[#2F6FEB] hover:bg-white">
+                      <FileUp className="mb-2 h-6 w-6 text-[#14264A]" />
+                      <span className="text-sm font-semibold text-[#0F172A]">
+                        Click to choose a PDF file or lecture slide deck
+                      </span>
+                      <span className="mt-1 text-xs text-[#64748B]">
+                        Recallify reads equations, diagrams &amp; slides and creates structured notes
+                      </span>
+                      <input
+                        type="file"
+                        accept="application/pdf,.pdf"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) readFileAsDataUrl(file);
+                        }}
+                      />
+                    </label>
                   )}
                 </div>
-              </div>
+              )}
 
-              {type === 'screenshot' && (
+              {mode === 'screenshot' && (
                 <div className="space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="text-xs font-semibold text-[#475569]">
@@ -317,7 +387,7 @@ export function CaptureComposerModal({
                     </button>
                   </div>
 
-                  {imageBase64 ? (
+                  {imageBase64 && !imageMimeType.includes('pdf') ? (
                     <div className="relative overflow-hidden rounded-xl border border-[#CBD5E1]/40 bg-[#0B1220] p-2">
                       <img src={imageBase64} alt="Preview" className="max-h-60 w-full rounded-lg object-contain" />
                       <button
@@ -364,22 +434,24 @@ export function CaptureComposerModal({
 
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#475569]">
-                  {type === 'screenshot'
-                    ? 'Personal context / caption (optional)'
-                    : type === 'highlight'
+                  {mode === 'screenshot' || mode === 'pdf'
+                    ? 'Personal context / focus question (optional)'
+                    : mode === 'highlight'
                       ? 'Highlighted passage'
                       : 'Content / Notes'}
                 </label>
                 <textarea
-                  rows={type === 'screenshot' ? 2 : 5}
+                  rows={mode === 'screenshot' || mode === 'pdf' ? 2 : 5}
                   value={content}
                   onChange={(e) => setContent(e.target.value)}
                   placeholder={
-                    type === 'highlight'
+                    mode === 'highlight'
                       ? 'Paste the highlighted quote or snippet...'
-                      : type === 'screenshot'
-                        ? 'Add any personal thoughts about this screenshot...'
-                        : 'Write a quick note, paste article text, or record an insight...'
+                      : mode === 'pdf'
+                        ? 'Optional note (e.g. "Focus on exam formulas from lecture 5")...'
+                        : mode === 'screenshot'
+                          ? 'Add any personal thoughts about this screenshot...'
+                          : 'Write a quick note, paste article text, or record an insight...'
                   }
                   className="w-full rounded-xl border border-[#CBD5E1]/40 bg-white/85 p-3 text-sm text-[#0F172A] placeholder:text-[#64748B] focus:border-[#2F6FEB] focus:bg-white focus:outline-none"
                 />

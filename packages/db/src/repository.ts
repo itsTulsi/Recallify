@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type { Pool } from 'pg';
 import { computeNextReviewSM2, sortNotebooks, type Capture, type Flashcard, type Notebook, type ReviewRating, type SearchFilters, type SearchResult } from '@recallify/shared';
 import { getPool, toSqlVector } from './client';
@@ -532,4 +533,124 @@ export async function deleteFlashcardById(
   pool: Pool = getPool()
 ): Promise<void> {
   await pool.query(`delete from public.flashcards where id = $1 and user_id = $2`, [cardId, userId]);
+}
+
+export async function toggleNotebookShare(
+  userId: string,
+  notebookId: string,
+  isPublic: boolean,
+  pool: Pool = getPool()
+): Promise<Notebook | null> {
+  const existing = await pool.query<Notebook>(
+    `select * from public.notebooks where id = $1 and user_id = $2 limit 1`,
+    [notebookId, userId]
+  );
+  const nb = existing.rows[0];
+  if (!nb) return null;
+
+  const slug = nb.share_slug || randomBytes(6).toString('base64url');
+  const { rows } = await pool.query<Notebook>(
+    `update public.notebooks
+     set is_public = $1,
+         share_slug = $2,
+         shared_at = case when $1 then coalesce(shared_at, now()) else shared_at end
+     where id = $3 and user_id = $4
+     returning *`,
+    [isPublic, slug, notebookId, userId]
+  );
+  return rows[0] ?? null;
+}
+
+export async function getSharedNotebookBySlug(
+  slug: string,
+  pool: Pool = getPool()
+): Promise<{
+  notebook: Pick<Notebook, 'id' | 'name' | 'description' | 'color' | 'share_slug' | 'shared_at'> & {
+    owner_name: string | null;
+  };
+  captures: Array<
+    Pick<
+      Capture,
+      | 'id'
+      | 'type'
+      | 'title'
+      | 'summary'
+      | 'visual_explanation'
+      | 'raw_content'
+      | 'extracted_text'
+      | 'key_concepts'
+      | 'source_url'
+      | 'source_domain'
+      | 'screenshot_url'
+      | 'captured_at'
+    >
+  >;
+} | null> {
+  const nbRes = await pool.query<{
+    id: string;
+    name: string;
+    description: string | null;
+    color: string;
+    share_slug: string | null;
+    shared_at: string | null;
+    owner_name: string | null;
+  }>(
+    `select n.id, n.name, n.description, n.color, n.share_slug, n.shared_at, u.name as owner_name
+     from public.notebooks n
+     join public.users u on u.id = n.user_id
+     where n.share_slug = $1 and n.is_public = true
+     limit 1`,
+    [slug]
+  );
+  const nb = nbRes.rows[0];
+  if (!nb) return null;
+
+  const capRes = await pool.query<Capture>(
+    `select id, type, title, summary, visual_explanation, raw_content, extracted_text, key_concepts,
+            source_url, source_domain, screenshot_path, captured_at
+     from public.captures
+     where notebook_id = $1
+     order by captured_at desc
+     limit 100`,
+    [nb.id]
+  );
+
+  return {
+    notebook: nb,
+    captures: capRes.rows.map((c) => ({
+      id: c.id,
+      type: c.type,
+      title: c.title,
+      summary: c.summary,
+      visual_explanation: c.visual_explanation,
+      raw_content: c.raw_content,
+      extracted_text: c.extracted_text,
+      key_concepts: c.key_concepts ?? [],
+      source_url: c.source_url,
+      source_domain: c.source_domain,
+      screenshot_url: c.screenshot_path
+        ? `${getScreenshotApiUrl(c.screenshot_path)}?share=${encodeURIComponent(slug)}`
+        : null,
+      captured_at: c.captured_at,
+    })),
+  };
+}
+
+export async function isScreenshotInPublicShare(
+  slug: string,
+  relativePath: string,
+  pool: Pool = getPool()
+): Promise<boolean> {
+  const cleaned = relativePath.replace(/^\/+/, '');
+  const { rows } = await pool.query<{ ok: number }>(
+    `select 1 as ok
+     from public.captures c
+     join public.notebooks n on n.id = c.notebook_id
+     where n.share_slug = $1
+       and n.is_public = true
+       and c.screenshot_path = $2
+     limit 1`,
+    [slug, cleaned]
+  );
+  return rows.length > 0;
 }

@@ -2,6 +2,7 @@ import { ensureDatabaseSchema, isDatabaseConfigured, verifyAuthToken } from '@re
 import type { NextResponse } from 'next/server';
 
 export const SESSION_COOKIE_NAME = 'recallify_session';
+export const GOOGLE_OAUTH_STATE_COOKIE = 'recallify_google_state';
 
 export interface AuthContext {
   userId: string;

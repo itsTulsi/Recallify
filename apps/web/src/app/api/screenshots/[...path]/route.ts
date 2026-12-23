@@ -1,19 +1,37 @@
 import { NextResponse } from 'next/server';
-import { readScreenshotFile } from '@recallify/db';
+import {
+  ensureDatabaseSchema,
+  isDatabaseConfigured,
+  isScreenshotInPublicShare,
+  readFileByRelativePath,
+  readScreenshotFile,
+} from '@recallify/db';
 import { getAuthContext } from '@/lib/auth-helpers';
 
 export async function GET(
   request: Request,
   context: { params: Promise<{ path: string[] }> }
 ) {
-  const auth = await getAuthContext(request);
-  if (!auth) {
+  const { path } = await context.params;
+  const relPath = path.join('/');
+  const { searchParams } = new URL(request.url);
+  const shareSlug = searchParams.get('share')?.trim();
+
+  const auth = await getAuthContext(request).catch(() => null);
+  let file: { bytes: Buffer; mimeType: string } | null = null;
+
+  if (auth) {
+    file = await readScreenshotFile(auth.userId, relPath);
+  } else if (shareSlug && isDatabaseConfigured()) {
+    await ensureDatabaseSchema();
+    const allowed = await isScreenshotInPublicShare(shareSlug, relPath);
+    if (allowed) {
+      file = await readFileByRelativePath(relPath);
+    }
+  } else {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const { path } = await context.params;
-  const relPath = path.join('/');
-  const file = await readScreenshotFile(auth.userId, relPath);
   if (!file) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }
@@ -22,7 +40,7 @@ export async function GET(
     status: 200,
     headers: {
       'Content-Type': file.mimeType,
-      'Cache-Control': 'private, max-age=3600',
+      'Cache-Control': shareSlug ? 'public, max-age=3600' : 'private, max-age=3600',
     },
   });
 }
