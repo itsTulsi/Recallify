@@ -205,6 +205,35 @@ npm run build --workspace=apps/extension # Chrome MV3 Vite bundle
 
 ## Development Roadmap
 
+### Visual Showcase (v1.0.0)
+
+<table>
+  <tr>
+    <td width="50%">
+      <strong>Workspace &amp; Visual Study Pane</strong><br />
+      <img src="docs/screenshots/workspace.png" alt="Recallify Workspace with Visual Study &amp; Explanation" />
+      <br /><sub>Side-by-side diagram inspection, AI Visual Study &amp; Explanation, tags, notebook routing, and offline queue indicator.</sub>
+    </td>
+    <td width="50%">
+      <strong>Multi-Mode Capture Composer</strong><br />
+      <img src="docs/screenshots/capture-modal.png" alt="Capture to Recallify Modal" />
+      <br /><sub>Capture Quick Notes, Drag/Paste Screenshots, Screen Regions, Image URLs, Webpages, and Highlights with auto-categorization.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <strong>Date-Grouped Tiled Gallery (<code>/gallery</code>)</strong><br />
+      <img src="docs/screenshots/gallery.png" alt="Recallify Large Tiled Gallery sorted by Date" />
+      <br /><sub>Large visual tiles grouped automatically under date headers with type, notebook, and date-range filters.</sub>
+    </td>
+    <td width="50%">
+      <strong>Hybrid AI &amp; Sync Diagnostics (<code>/settings</code>)</strong><br />
+      <img src="docs/screenshots/settings.png" alt="Recallify AI &amp; Sync Settings and Diagnostics" />
+      <br /><sub>Live connection tests for PostgreSQL + pgvector, Gemini Cloud Multimodal AI, and Power-User Local Ollama models.</sub>
+    </td>
+  </tr>
+</table>
+
 ### Completed
 - [x] **Core Monorepo & Shared Contracts (`packages/shared`):** Domain types, Zod validation schemas, text chunking, cosine similarity, and date-range filter helpers.
 - [x] **Database & Auth (`packages/db`, `db/migrations`):** PostgreSQL 16 + `pgvector` schema, `HNSW` + `GIN` indexes, `match_captures` hybrid search function, `scrypt` + HS256 JWT auth, DNS-resilient remote `pg` sockets, and automatic idempotent schema initialization (`ensureDatabaseSchema`).
