@@ -1,8 +1,37 @@
+import dns from 'node:dns';
+import net from 'node:net';
 import { Pool } from 'pg';
 import { INITIAL_SCHEMA_SQL } from './schema';
 
 let sharedPool: Pool | null = null;
 let schemaReadyPromise: Promise<void> | null = null;
+
+function createResilientSocket(): net.Socket {
+  const sock = new net.Socket();
+  const origConnect = sock.connect.bind(sock);
+
+  sock.connect = function patchedConnect(...args: unknown[]): net.Socket {
+    const [port, host, ...rest] = args;
+    if (typeof port === 'number' && typeof host === 'string' && !net.isIP(host)) {
+      dns.lookup(host, { family: 4 }, (err, addr) => {
+        if (!err && addr) {
+          (origConnect as (...a: unknown[]) => net.Socket)(port, addr, ...rest);
+          return;
+        }
+        const resolver = new dns.Resolver();
+        resolver.setServers(['1.1.1.1', '8.8.8.8']);
+        resolver.resolve4(host, (rErr, addrs) => {
+          const target = !rErr && addrs && addrs.length > 0 ? addrs[0]! : host;
+          (origConnect as (...a: unknown[]) => net.Socket)(port, target, ...rest);
+        });
+      });
+      return sock;
+    }
+    return (origConnect as (...a: unknown[]) => net.Socket)(...args);
+  } as typeof sock.connect;
+
+  return sock;
+}
 
 export function getDatabaseUrl(): string | undefined {
   return process.env.DATABASE_URL || process.env.POSTGRES_URL;
@@ -20,6 +49,7 @@ function createPoolForUrl(connectionString: string, max = 10): Pool {
     connectionString,
     max,
     ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
+    ...(!isLocal ? { stream: () => createResilientSocket() } : {}),
   });
 }
 
