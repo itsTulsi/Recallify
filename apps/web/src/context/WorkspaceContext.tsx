@@ -276,6 +276,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener('message', handleExtensionMessage);
     window.postMessage({ type: 'RECALLIFY_PULL_EXTENSION_QUEUE' }, '*');
 
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+    }
+
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);

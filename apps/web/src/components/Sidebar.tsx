@@ -20,6 +20,7 @@ import {
   MessageSquareText,
   Plus,
   ScanLine,
+  Smartphone,
   Tag,
   Trash2,
   X,
@@ -222,6 +223,16 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                 {dueFlashcardsCount}
               </span>
             )}
+          </Link>
+          <Link
+            href="/share"
+            onClick={onNavigate}
+            className={`${itemBase} ${pathname === '/share' ? itemOn : itemOff}`}
+          >
+            <span className="flex items-center gap-3">
+              <Smartphone className="h-5 w-5 shrink-0" strokeWidth={1.8} />
+              Phone &amp; Share
+            </span>
           </Link>
         </div>
 

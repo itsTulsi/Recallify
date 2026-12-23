@@ -437,20 +437,27 @@ async function runFreeformCapture(tab: chrome.tabs.Tab): Promise<{
 }
 
 chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({
-    id: 'recallify-save-highlight',
-    title: 'Save highlight to Recallify',
-    contexts: ['selection'],
-  });
-  chrome.contextMenus.create({
-    id: 'recallify-save-page',
-    title: 'Save webpage to Recallify',
-    contexts: ['page'],
-  });
-  chrome.contextMenus.create({
-    id: 'recallify-save-screenshot',
-    title: 'Capture visible screenshot to Recallify',
-    contexts: ['page'],
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: 'recallify-save-highlight',
+      title: 'Save highlight to Recallify',
+      contexts: ['selection'],
+    });
+    chrome.contextMenus.create({
+      id: 'recallify-save-screenshot',
+      title: 'Capture visible screenshot to Recallify',
+      contexts: ['page'],
+    });
+    chrome.contextMenus.create({
+      id: 'recallify-crop-region',
+      title: 'Crop region to Recallify',
+      contexts: ['page'],
+    });
+    chrome.contextMenus.create({
+      id: 'recallify-save-page',
+      title: 'Save webpage to Recallify',
+      contexts: ['page'],
+    });
   });
   chrome.alarms.create('recallify_queue_retry', { periodInMinutes: 1 });
   void updateBadge();
@@ -467,12 +474,39 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   }
 });
 
+async function saveSelectedHighlightFromTab(tab: chrome.tabs.Tab): Promise<{
+  status: 'queued' | 'empty' | 'error';
+  queueLength?: number;
+}> {
+  if (!tab.id) return { status: 'error' };
+  const selection = await sendToTabWithInject<{ text?: string; title?: string; url?: string }>(
+    tab.id,
+    { action: 'GET_SELECTION' }
+  );
+  const text = selection?.text?.trim() || '';
+  if (!text) {
+    await showTabToast(tab.id, 'Highlight some text on the page first.', true);
+    return { status: 'empty' };
+  }
+  const result = await submitCapture(
+    {
+      type: 'highlight',
+      title: selection?.title || tab.title || undefined,
+      raw_content: text,
+      source_url: selection?.url || tab.url || null,
+    },
+    tab.id
+  );
+  return { status: result.status === 'duplicate' ? 'queued' : result.status, queueLength: result.queueLength };
+}
+
 chrome.commands.onCommand.addListener(async (command) => {
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  if (!tab) return;
   if (command === 'capture-screenshot') {
-    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    if (tab) {
-      await captureActiveTabScreenshot(tab, 'command');
-    }
+    await captureActiveTabScreenshot(tab, 'command');
+  } else if (command === 'save-highlight') {
+    await saveSelectedHighlightFromTab(tab);
   }
 });
 
@@ -513,10 +547,22 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 
   if (info.menuItemId === 'recallify-save-screenshot') {
     await captureActiveTabScreenshot(tab);
+    return;
+  }
+
+  if (info.menuItemId === 'recallify-crop-region') {
+    await runRegionCapture(tab);
   }
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.action === 'SAVE_HIGHLIGHT_FROM_TAB') {
+    chrome.tabs.query({ active: true, lastFocusedWindow: true }).then(async ([tab]) => {
+      if (!tab) return sendResponse({ status: 'error' });
+      sendResponse(await saveSelectedHighlightFromTab(tab));
+    });
+    return true;
+  }
   if (message.action === 'CAPTURE_FROM_POPUP') {
     submitCapture(message.payload, message.tabId).then(sendResponse);
     return true;

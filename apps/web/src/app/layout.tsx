@@ -15,6 +15,16 @@ const inter = Inter({
 export const metadata: Metadata = {
   title: 'Recallify — AI Visual Knowledge Management',
   description: 'Capture screenshots, highlights, webpages, and quick notes — studied, organized, and recalled by AI.',
+  manifest: '/manifest.webmanifest',
+  appleWebApp: {
+    capable: true,
+    title: 'Recallify',
+    statusBarStyle: 'default',
+  },
+  icons: {
+    icon: '/icons/icon-192.png',
+    apple: '/icons/apple-touch-icon.png',
+  },
   other: {
     'darkreader-lock': 'true',
   },
