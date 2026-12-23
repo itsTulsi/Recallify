@@ -56,14 +56,8 @@ jobs:
           $assets = Get-ChildItem "apps/desktop/release" -File | Where-Object { $_.Extension -in '.exe', '.zip' } | ForEach-Object { $_.FullName }
           if (-not $assets) { throw "No .exe or .zip assets produced in apps/desktop/release" }
 
-          $exists = $true
-          try {
-            gh release view $tag | Out-Null
-          } catch {
-            $exists = $false
-          }
-
-          if ($exists) {
+          gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @assets --clobber
           } else {
             gh release create $tag @assets `
