@@ -15,7 +15,7 @@ if (!fs.existsSync(path.join(standaloneSrc, 'apps', 'web', 'server.js'))) {
   );
 }
 
-fs.rmSync(targetRoot, { recursive: true, force: true });
+fs.rmSync(targetRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
 fs.mkdirSync(targetRoot, { recursive: true });
 
 // Dereference workspace junctions/symlinks so electron-builder packages everything cleanly

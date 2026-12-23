@@ -1,0 +1,72 @@
+name: Release Recallify Desktop (.exe)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-exe:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify typecheck and unit tests
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Build Windows Desktop executables (.exe & .zip)
+        shell: pwsh
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist:win --workspace=apps/desktop
+
+      - name: List generated release artifacts
+        shell: pwsh
+        run: Get-ChildItem apps/desktop/release -File | Select-Object Name, Length
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { $env:INPUT_TAG }
+          $assets = Get-ChildItem "apps/desktop/release" -File | Where-Object { $_.Extension -in '.exe', '.zip' } | ForEach-Object { $_.FullName }
+          if (-not $assets) { throw "No .exe or .zip assets produced in apps/desktop/release" }
+
+          $exists = $true
+          try {
+            gh release view $tag | Out-Null
+          } catch {
+            $exists = $false
+          }
+
+          if ($exists) {
+            gh release upload $tag @assets --clobber
+          } else {
+            gh release create $tag @assets `
+              --title "Recallify Desktop $tag" `
+              --notes "Recallify Windows Desktop ($tag) with system-wide capture (Ctrl+Shift+S full screen, Ctrl+Shift+A rectangular crop, Ctrl+Shift+F freeform crop), tray background AI queue, and Recallify Web App."
+          }

@@ -1,6 +1,6 @@
 {
   "name": "@recallify/desktop",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Recallify Windows desktop app with system-wide hotkeys and rectangular/freeform screen capture",
   "main": "dist/main.js",
@@ -60,6 +60,12 @@
         },
         {
           "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
           "arch": [
             "x64"
           ]
