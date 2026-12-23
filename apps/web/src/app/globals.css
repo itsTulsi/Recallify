@@ -84,6 +84,16 @@ html.dark .text-slate-800 {
   animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* CSS Anchor Positioning for Clickable Screenshot hotspots (graceful fallback if unsupported) */
+@supports (anchor-name: --rf) {
+  .rf-anchor-popover {
+    position: fixed;
+    position-area: right span-bottom;
+    position-try-fallbacks: flip-inline, flip-block, bottom;
+    margin-left: 10px;
+  }
+}
+
 @layer base {
   :focus-visible {
     outline: 2px solid var(--color-accent);

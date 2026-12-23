@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import type { ReviewRating } from '@recallify/shared';
+import { motion, useMotionValue, useTransform } from 'motion/react';
 import { RichMarkdown } from '@/components/RichMarkdown';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import type { LocalCapture } from '@/lib/local-db';
@@ -46,6 +47,11 @@ export default function RevisePage() {
   const [busyCaptureId, setBusyCaptureId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cardIndex, setCardIndex] = useState(0);
+
+  const dragX = useMotionValue(0);
+  const rotate = useTransform(dragX, [-180, 0, 180], [-8, 0, 8]);
+  const knowOpacity = useTransform(dragX, [25, 110], [0, 1]);
+  const againOpacity = useTransform(dragX, [-110, -25], [1, 0]);
 
   const deck = useMemo(() => {
     const base = captureFilter
@@ -149,9 +155,38 @@ export default function RevisePage() {
           </div>
         )}
 
-        {/* Active Quiz Card */}
+        {/* Active Quiz Card (Swipe right = Know it, left = Again) */}
         {current ? (
-          <section className="overflow-hidden rounded-3xl border border-line bg-white shadow-sm">
+          <motion.section
+            key={current.id}
+            style={{ x: dragX, rotate }}
+            drag="x"
+            dragConstraints={{ left: 0, right: 0 }}
+            dragElastic={0.65}
+            onDragEnd={(_, info) => {
+              if (info.offset.x > 95 || info.velocity.x > 450) {
+                dragX.set(0);
+                void handleRate('good');
+              } else if (info.offset.x < -95 || info.velocity.x < -450) {
+                dragX.set(0);
+                void handleRate('again');
+              }
+            }}
+            className="relative cursor-grab overflow-hidden rounded-3xl border border-line bg-white shadow-sm active:cursor-grabbing"
+          >
+            {/* Swipe Gesture Feedback Badges */}
+            <motion.div
+              style={{ opacity: knowOpacity }}
+              className="pointer-events-none absolute right-6 top-14 z-20 rotate-12 rounded-xl border-2 border-emerald-500 bg-emerald-500/15 px-3 py-1 text-xs font-extrabold tracking-wider text-emerald-700 dark:text-emerald-300"
+            >
+              KNOW IT ✓
+            </motion.div>
+            <motion.div
+              style={{ opacity: againOpacity }}
+              className="pointer-events-none absolute left-6 top-14 z-20 -rotate-12 rounded-xl border-2 border-rose-500 bg-rose-500/15 px-3 py-1 text-xs font-extrabold tracking-wider text-rose-700 dark:text-rose-300"
+            >
+              AGAIN ↺
+            </motion.div>
             <div className="flex items-center justify-between border-b border-line bg-canvas/60 px-6 py-3 text-xs text-muted">
               <div className="flex items-center gap-2">
                 <span className="font-semibold text-navy">
@@ -235,7 +270,10 @@ export default function RevisePage() {
                   </div>
 
                   <div className="space-y-2">
-                    <div className="text-xs font-semibold text-muted">How well did you recall this?</div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-muted">
+                      <span>How well did you recall this?</span>
+                      <span>Swipe right for Know it · left for Again</span>
+                    </div>
                     <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                       {RATINGS.map((r) => (
                         <button
@@ -253,7 +291,7 @@ export default function RevisePage() {
                 </div>
               )}
             </div>
-          </section>
+          </motion.section>
         ) : flashcards.length > 0 ? (
           <section className="rounded-3xl border border-line bg-white p-8 text-center shadow-xs">
             <CheckCircle2 className="mx-auto mb-3 h-10 w-10 text-emerald-600" />

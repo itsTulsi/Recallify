@@ -10,6 +10,7 @@ import {
   type Notebook,
   type SearchFilters,
   type SearchResult,
+  type VisualRegion,
 } from '@recallify/shared';
 import {
   ensureLocalStarterNotebooks,
@@ -33,6 +34,92 @@ export interface CreateCapturePayload {
   image_mime_type?: string | null;
   image_hash?: string | null;
   captured_at?: string;
+  visual_regions?: VisualRegion[];
+}
+
+export async function saveScannedCaptureRecord(
+  payload: CreateCapturePayload,
+  analysis: AIAnalysisResult,
+  accessToken: string | null
+): Promise<LocalCapture> {
+  const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+  const imageHash =
+    payload.image_hash ??
+    (payload.image_base64 ? await computeImageSha256(payload.image_base64) : null);
+
+  if (payload.image_base64) {
+    const duplicate = await findExistingDuplicateScreenshot(imageHash, payload.image_base64);
+    if (duplicate) return duplicate;
+  }
+
+  if (accessToken && isOnline) {
+    try {
+      const res = await fetch('/api/captures', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          ...payload,
+          captured_at: new Date().toISOString(),
+          visual_regions: analysis.visual_regions ?? [],
+          ai_analysis: analysis,
+        }),
+      });
+      if (res.ok) {
+        const { capture } = (await res.json()) as { capture: Capture };
+        const localRecord: LocalCapture = {
+          ...capture,
+          sync_status: 'synced',
+          image_data_url: payload.image_base64 ?? null,
+          image_hash: imageHash,
+          visual_regions: capture.visual_regions ?? analysis.visual_regions ?? [],
+        };
+        await localDb.captures.put(localRecord);
+        return localRecord;
+      }
+    } catch {
+      // Fall back cleanly to local save
+    }
+  }
+
+  const assignedNotebook = payload.notebook_id
+    ? (await localDb.notebooks.get(payload.notebook_id)) ??
+      (await resolveOrCreateLocalNotebook(analysis.suggested_notebook))
+    : await resolveOrCreateLocalNotebook(analysis.suggested_notebook);
+
+  const now = new Date().toISOString();
+  const localCapture: LocalCapture = {
+    id: payload.id ?? crypto.randomUUID(),
+    user_id: 'local-user',
+    notebook_id: assignedNotebook.id,
+    notebook: assignedNotebook,
+    type: payload.type,
+    title: payload.title?.trim() || analysis.title,
+    raw_content: payload.raw_content ?? null,
+    extracted_text: analysis.ocr_text ?? payload.extracted_text ?? null,
+    visual_explanation: analysis.visual_explanation,
+    visual_regions: analysis.visual_regions ?? [],
+    summary: analysis.summary,
+    key_concepts: analysis.key_concepts ?? [],
+    source_url: payload.source_url ?? null,
+    source_domain: extractDomain(payload.source_url),
+    screenshot_path: null,
+    screenshot_url: payload.image_base64 ?? null,
+    image_data_url: payload.image_base64 ?? null,
+    image_hash: imageHash,
+    captured_at: payload.captured_at ?? now,
+    ai_provider: 'cloud',
+    needs_visual_analysis: false,
+    processing_status: 'completed',
+    sync_status: 'local_processed',
+    created_at: now,
+    updated_at: now,
+  };
+
+  await localDb.captures.put(localCapture);
+  return localCapture;
 }
 
 export interface PreAnalyzedExtensionCapture extends CreateCapturePayload {
@@ -258,6 +345,7 @@ export async function createCaptureWithAI(
     raw_content: payload.raw_content ?? null,
     extracted_text: aiResult.analysis.ocr_text ?? payload.extracted_text ?? null,
     visual_explanation: aiResult.analysis.visual_explanation,
+    visual_regions: aiResult.analysis.visual_regions ?? [],
     summary: aiResult.analysis.summary,
     key_concepts: aiResult.analysis.key_concepts,
     source_url: payload.source_url ?? null,
@@ -456,6 +544,7 @@ export async function reanalyzeScreenshotCapture(
     title: aiResult.analysis.title,
     summary: aiResult.analysis.summary,
     visual_explanation: aiResult.analysis.visual_explanation,
+    visual_regions: aiResult.analysis.visual_regions ?? [],
     extracted_text: aiResult.analysis.ocr_text ?? capture.extracted_text,
     key_concepts: aiResult.analysis.key_concepts,
     ai_provider: aiResult.providerUsed,

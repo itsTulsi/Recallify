@@ -146,6 +146,7 @@ function hydrateCaptureRow(row: CaptureDbRow): Capture {
     raw_content: row.raw_content,
     extracted_text: row.extracted_text,
     visual_explanation: row.visual_explanation,
+    visual_regions: Array.isArray(row.visual_regions) ? row.visual_regions : [],
     summary: row.summary,
     key_concepts: row.key_concepts ?? [],
     source_url: row.source_url,
@@ -197,7 +198,7 @@ export async function listCaptures(
   const { rows } = await pool.query<CaptureDbRow>(
     `select
        c.id, c.user_id, c.notebook_id, c.type, c.title, c.raw_content,
-       c.extracted_text, c.visual_explanation, c.summary, c.key_concepts,
+       c.extracted_text, c.visual_explanation, c.visual_regions, c.summary, c.key_concepts,
        c.source_url, c.source_domain, c.screenshot_path, c.captured_at,
        c.ai_provider, c.needs_visual_analysis, c.processing_status,
        c.created_at, c.updated_at,
@@ -224,7 +225,7 @@ export async function getCaptureById(
   const { rows } = await pool.query<CaptureDbRow>(
     `select
        c.id, c.user_id, c.notebook_id, c.type, c.title, c.raw_content,
-       c.extracted_text, c.visual_explanation, c.summary, c.key_concepts,
+       c.extracted_text, c.visual_explanation, c.visual_regions, c.summary, c.key_concepts,
        c.source_url, c.source_domain, c.screenshot_path, c.captured_at,
        c.ai_provider, c.needs_visual_analysis, c.processing_status,
        c.created_at, c.updated_at,
@@ -252,6 +253,7 @@ export async function upsertCapture(
     raw_content: string | null;
     extracted_text: string | null;
     visual_explanation: string | null;
+    visual_regions?: Capture['visual_regions'];
     summary: string | null;
     key_concepts: string[];
     source_url: string | null;
@@ -270,14 +272,14 @@ export async function upsertCapture(
   await pool.query(
     `insert into public.captures (
        id, user_id, notebook_id, type, title, raw_content, extracted_text,
-       visual_explanation, summary, key_concepts, source_url, source_domain,
+       visual_explanation, visual_regions, summary, key_concepts, source_url, source_domain,
        screenshot_path, captured_at, ai_provider, needs_visual_analysis,
        processing_status, embedding
      ) values (
        $1, $2, $3, $4::capture_type, $5, $6, $7,
-       $8, $9, $10, $11, $12,
-       $13, $14, $15::ai_provider_type, $16,
-       $17::processing_status, $18::vector
+       $8, $9::jsonb, $10, $11, $12, $13,
+       $14, $15, $16::ai_provider_type, $17,
+       $18::processing_status, $19::vector
      )
      on conflict (id) do update set
        notebook_id = excluded.notebook_id,
@@ -285,6 +287,7 @@ export async function upsertCapture(
        raw_content = excluded.raw_content,
        extracted_text = excluded.extracted_text,
        visual_explanation = excluded.visual_explanation,
+       visual_regions = excluded.visual_regions,
        summary = excluded.summary,
        key_concepts = excluded.key_concepts,
        source_url = excluded.source_url,
@@ -303,6 +306,7 @@ export async function upsertCapture(
       row.raw_content,
       row.extracted_text,
       row.visual_explanation,
+      JSON.stringify(row.visual_regions ?? []),
       row.summary,
       row.key_concepts,
       row.source_url,

@@ -58,7 +58,15 @@ Analyze the captured item below and return ONLY valid JSON matching this exact s
   "visual_explanation": "Thorough Markdown + LaTeX explanation of image contents, diagrams, charts, UI, equations, and error fix suggestions (or null if no image)",
   "ocr_text": "Verbatim readable text extracted from the image (or null)",
   "key_concepts": ["3 to 8 specific topic/concept tags"],
-  "suggested_notebook": "Best matching notebook name from existing notebooks, or a concise new 1-3 word notebook name if none fit"
+  "suggested_notebook": "Best matching notebook name from existing notebooks, or a concise new 1-3 word notebook name if none fit",
+  "visual_regions": [
+    {
+      "label": "Short 2-5 word hotspot label",
+      "kind": "formula | error | diagram | text",
+      "box_2d": [100, 120, 260, 480],
+      "explanation": "Concise 1-3 sentence explanation (or error fix) for this region"
+    }
+  ]
 }
 ${formattingAndTroubleshootingRules}
 ${imageInstructions}
@@ -139,5 +147,17 @@ export function parseAIAnalysisResponse(rawText: string): AIAnalysisResult {
       typeof parsed.suggested_notebook === 'string' && parsed.suggested_notebook.trim()
         ? parsed.suggested_notebook.trim()
         : 'General',
+    visual_regions: Array.isArray(parsed.visual_regions)
+      ? parsed.visual_regions
+          .map((r) => r as Record<string, unknown>)
+          .filter(
+            (r) =>
+              typeof r?.label === 'string' &&
+              typeof r?.explanation === 'string' &&
+              Array.isArray(r?.box_2d) &&
+              r.box_2d.length === 4
+          )
+          .slice(0, 10)
+      : [],
   });
 }

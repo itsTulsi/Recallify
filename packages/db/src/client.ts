@@ -86,6 +86,7 @@ export async function ensureDatabaseSchema(): Promise<void> {
           rate_tbl: string | null;
           flash_tbl: string | null;
           share_col: string | null;
+          regions_col: string | null;
         }>(
           `select
              to_regclass('public.users')::text as users_tbl,
@@ -99,7 +100,13 @@ export async function ensureDatabaseSchema(): Promise<void> {
                from information_schema.columns
                where table_schema = 'public' and table_name = 'notebooks' and column_name = 'share_slug'
                limit 1
-             ) as share_col`
+             ) as share_col,
+             (
+               select column_name::text
+               from information_schema.columns
+               where table_schema = 'public' and table_name = 'captures' and column_name = 'visual_regions'
+               limit 1
+             ) as regions_col`
         );
         const row = check.rows[0];
         if (
@@ -109,7 +116,8 @@ export async function ensureDatabaseSchema(): Promise<void> {
           row.reset_tbl &&
           row.rate_tbl &&
           row.flash_tbl &&
-          row.share_col
+          row.share_col &&
+          row.regions_col
         ) {
           return;
         }

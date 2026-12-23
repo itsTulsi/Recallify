@@ -21,6 +21,7 @@ import type {
 } from '@recallify/shared';
 import { AuthModal, type AuthModalMode } from '@/components/AuthModal';
 import { CaptureComposerModal } from '@/components/CaptureComposerModal';
+import { LiveScanModal } from '@/components/LiveScanModal';
 import { SearchCommandModal } from '@/components/SearchCommandModal';
 import { VoiceCaptureModal } from '@/components/VoiceCaptureModal';
 import {
@@ -37,6 +38,7 @@ import {
   loadWorkspaceData,
   reanalyzeScreenshotCapture,
   runSemanticSearch,
+  saveScannedCaptureRecord,
   updateCaptureRecord,
   type CreateCapturePayload,
   type PreAnalyzedExtensionCapture,
@@ -144,6 +146,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const [instantDropBanner, setInstantDropBanner] = useState<string | null>(null);
+  const [liveScanPayload, setLiveScanPayload] = useState<CreateCapturePayload | null>(null);
 
   // Event listeners need the latest token without re-subscribing
   const tokenRef = useRef<string | null>(null);
@@ -434,6 +437,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const handleCreateCapture = useCallback(
     async (payload: CreateCapturePayload) => {
+      if (
+        payload.type === 'screenshot' &&
+        payload.image_base64 &&
+        !payload.image_base64.startsWith('data:application/pdf')
+      ) {
+        setLiveScanPayload(payload);
+        return;
+      }
       const created = await createCaptureWithAI(payload, tokenRef.current);
       await refresh();
       openCapture(created.id);
@@ -712,6 +723,24 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           {instantDropBanner}
         </div>
       )}
+
+      <LiveScanModal
+        pending={liveScanPayload}
+        existingNotebooks={notebooks.map((n) => n.name)}
+        onCancel={() => setLiveScanPayload(null)}
+        onComplete={async (payload, analysis) => {
+          const saved = await saveScannedCaptureRecord(payload, analysis, tokenRef.current);
+          setLiveScanPayload(null);
+          await refresh();
+          openCapture(saved.id);
+        }}
+        onFallbackAnalyze={async (payload) => {
+          setLiveScanPayload(null);
+          const created = await createCaptureWithAI(payload, tokenRef.current);
+          await refresh();
+          openCapture(created.id);
+        }}
+      />
 
       <CaptureComposerModal
         open={composerOpen}

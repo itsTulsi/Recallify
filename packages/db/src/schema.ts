@@ -135,6 +135,7 @@ create table if not exists public.captures (
   raw_content text,
   extracted_text text,
   visual_explanation text,
+  visual_regions jsonb not null default '[]'::jsonb,
   summary text,
   key_concepts text[] not null default '{}',
   source_url text,
@@ -149,6 +150,8 @@ create table if not exists public.captures (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.captures add column if not exists visual_regions jsonb not null default '[]'::jsonb;
 
 create index if not exists idx_captures_user_captured_at
   on public.captures (user_id, captured_at desc);

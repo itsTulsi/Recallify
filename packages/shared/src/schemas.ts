@@ -6,6 +6,18 @@ export const AIProviderTypeSchema = z.enum(['cloud', 'local', 'fallback', 'none'
 
 export const ProcessingStatusSchema = z.enum(['pending', 'processing', 'completed', 'failed']);
 
+export const VisualRegionSchema = z.object({
+  label: z.string().min(1).max(80),
+  kind: z.enum(['formula', 'error', 'diagram', 'text']).default('text'),
+  box_2d: z.tuple([
+    z.number().min(0).max(1000),
+    z.number().min(0).max(1000),
+    z.number().min(0).max(1000),
+    z.number().min(0).max(1000),
+  ]),
+  explanation: z.string().min(1).max(600),
+});
+
 export const AIAnalysisResultSchema = z.object({
   title: z.string().min(1).max(200),
   summary: z.string().min(1),
@@ -13,6 +25,7 @@ export const AIAnalysisResultSchema = z.object({
   ocr_text: z.string().nullable().default(null),
   key_concepts: z.array(z.string().min(1).max(60)).max(12).default([]),
   suggested_notebook: z.string().min(1).max(80).default('General'),
+  visual_regions: z.array(VisualRegionSchema).max(10).default([]).optional(),
 });
 
 export const CreateCaptureInputSchema = z.object({
@@ -27,6 +40,7 @@ export const CreateCaptureInputSchema = z.object({
   image_base64: z.string().nullable().optional(),
   image_mime_type: z.string().nullable().optional(),
   screenshot_path: z.string().nullable().optional(),
+  visual_regions: z.array(VisualRegionSchema).max(10).optional(),
 });
 
 export const UpdateCaptureInputSchema = z.object({

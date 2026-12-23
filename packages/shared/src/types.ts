@@ -22,6 +22,13 @@ export interface Notebook {
   capture_count?: number;
 }
 
+export interface VisualRegion {
+  label: string;
+  kind: 'formula' | 'error' | 'diagram' | 'text';
+  box_2d: [number, number, number, number];
+  explanation: string;
+}
+
 export interface Capture {
   id: string;
   user_id: string;
@@ -31,6 +38,7 @@ export interface Capture {
   raw_content: string | null;
   extracted_text: string | null;
   visual_explanation: string | null;
+  visual_regions?: VisualRegion[];
   summary: string | null;
   key_concepts: string[];
   source_url: string | null;
@@ -60,6 +68,7 @@ export interface AIAnalysisResult {
   ocr_text: string | null;
   key_concepts: string[];
   suggested_notebook: string;
+  visual_regions?: VisualRegion[];
 }
 
 export interface SearchFilters {

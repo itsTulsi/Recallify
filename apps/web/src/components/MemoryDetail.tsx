@@ -123,6 +123,11 @@ function DetailBody({
   const [lightbox, setLightbox] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [showHotspots, setShowHotspots] = useState(true);
+  const [activeRegionIdx, setActiveRegionIdx] = useState<number | null>(null);
+
+  const regions = capture.visual_regions ?? [];
+  const activeRegion = activeRegionIdx !== null ? regions[activeRegionIdx] ?? null : null;
 
   const imageSrc = captureImage(capture);
   const pdfSrc = capturePdfSrc(capture);
@@ -466,20 +471,160 @@ function DetailBody({
             <div className="min-w-0 space-y-3">
               {imageSrc && (
                 <ViewTransitionWrap name={`capture-${capture.id}`}>
-                  <div className="relative rounded-2xl border border-line bg-white p-2 shadow-xs">
-                    <img
-                      src={imageSrc}
-                      alt={title}
-                      className="max-h-[440px] w-full rounded-xl bg-slate-50 object-contain"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setLightbox(true)}
-                      title="View full size"
-                      className="absolute right-4 top-4 rounded-lg border border-white/70 bg-slate-900/55 p-1.5 text-white backdrop-blur-sm transition hover:bg-slate-900/75"
-                    >
-                      <Maximize2 className="h-4 w-4" />
-                    </button>
+                  <div className="space-y-2">
+                    <div className="relative rounded-2xl border border-line bg-white p-2 shadow-xs">
+                      <div className="relative overflow-hidden rounded-xl bg-slate-50">
+                        <img
+                          src={imageSrc}
+                          alt={title}
+                          className="max-h-[440px] w-full object-contain"
+                        />
+
+                        {/* Interactive SVG bounding-box layer for clickable formulas, errors & diagrams */}
+                        {showHotspots && regions.length > 0 && (
+                          <>
+                            <svg
+                              viewBox="0 0 1000 1000"
+                              preserveAspectRatio="none"
+                              className="absolute inset-0 h-full w-full"
+                            >
+                              {regions.map((r, idx) => {
+                                const [ymin, xmin, ymax, xmax] = r.box_2d;
+                                const w = Math.max(24, xmax - xmin);
+                                const h = Math.max(24, ymax - ymin);
+                                const selected = activeRegionIdx === idx;
+                                const stroke =
+                                  r.kind === 'error'
+                                    ? '#e11d48'
+                                    : r.kind === 'formula'
+                                      ? '#2563eb'
+                                      : r.kind === 'diagram'
+                                        ? '#059669'
+                                        : '#d97706';
+                                const fill = selected
+                                  ? `${stroke}33`
+                                  : `${stroke}18`;
+
+                                return (
+                                  <g
+                                    key={`${r.label}-${idx}`}
+                                    className="cursor-pointer"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setActiveRegionIdx(selected ? null : idx);
+                                    }}
+                                  >
+                                    <rect
+                                      x={xmin}
+                                      y={ymin}
+                                      width={w}
+                                      height={h}
+                                      rx={14}
+                                      fill={fill}
+                                      stroke={stroke}
+                                      strokeWidth={selected ? 7 : 4}
+                                    />
+                                    <circle cx={xmin + 18} cy={ymin + 18} r={16} fill={stroke} />
+                                    <text
+                                      x={xmin + 18}
+                                      y={ymin + 24}
+                                      textAnchor="middle"
+                                      fontSize={18}
+                                      fontWeight="bold"
+                                      fill="#ffffff"
+                                    >
+                                      {idx + 1}
+                                    </text>
+                                  </g>
+                                );
+                              })}
+                            </svg>
+
+                            {/* CSS Anchor Positioning targets */}
+                            {regions.map((r, idx) => {
+                              const [ymin, xmin, ymax, xmax] = r.box_2d;
+                              return (
+                                <button
+                                  key={`anchor-${idx}`}
+                                  type="button"
+                                  aria-label={`Inspect ${r.label}`}
+                                  onClick={() => setActiveRegionIdx(activeRegionIdx === idx ? null : idx)}
+                                  style={
+                                    {
+                                      top: `${ymin / 10}%`,
+                                      left: `${xmin / 10}%`,
+                                      height: `${Math.max(3, (ymax - ymin) / 10)}%`,
+                                      width: `${Math.max(3, (xmax - xmin) / 10)}%`,
+                                      anchorName: `--rf-region-${idx}`,
+                                    } as React.CSSProperties
+                                  }
+                                  className="pointer-events-none absolute bg-transparent"
+                                />
+                              );
+                            })}
+                          </>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setLightbox(true)}
+                        title="View full size"
+                        className="absolute right-4 top-4 rounded-lg border border-white/70 bg-slate-900/55 p-1.5 text-white backdrop-blur-sm transition hover:bg-slate-900/75"
+                      >
+                        <Maximize2 className="h-4 w-4" />
+                      </button>
+
+                      {/* Floating / CSS-anchored region explanation beside the tapped region */}
+                      {activeRegion && activeRegionIdx !== null && (
+                        <div
+                          style={
+                            {
+                              positionAnchor: `--rf-region-${activeRegionIdx}`,
+                            } as React.CSSProperties
+                          }
+                          className="rf-anchor-popover z-30 mt-2 w-full max-w-xs rounded-2xl border border-accent/40 bg-white p-3.5 text-xs shadow-xl"
+                        >
+                          <div className="mb-1.5 flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 font-bold text-navy">
+                              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-accent text-[10px] font-bold text-white">
+                                {activeRegionIdx + 1}
+                              </span>
+                              {activeRegion.label}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setActiveRegionIdx(null)}
+                              aria-label="Close region explanation"
+                              className="rounded p-0.5 text-muted hover:text-ink"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                          <div className="text-xs leading-relaxed text-ink">
+                            <RichMarkdown content={activeRegion.explanation} />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {regions.length > 0 && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
+                        <span className="text-muted">
+                          Tap any highlighted formula, error, or diagram box ({regions.length}) to inspect it
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowHotspots((v) => !v);
+                            if (showHotspots) setActiveRegionIdx(null);
+                          }}
+                          className="font-semibold text-accent hover:underline"
+                        >
+                          {showHotspots ? 'Hide boxes' : 'Show boxes'}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </ViewTransitionWrap>
               )}

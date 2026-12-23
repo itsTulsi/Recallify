@@ -73,16 +73,53 @@ export async function POST(request: Request) {
     const existingNotebooks = await listNotebooks(auth.userId);
     const orchestrator = new AIOrchestrator(aiSettings, { fetchFn: ipv4Fetch });
 
-    const aiResult = await orchestrator.processCapture({
-      type: input.type,
-      titleHint: input.title,
-      textContent: input.raw_content ?? input.extracted_text,
-      sourceUrl: input.source_url,
-      imageBase64: input.image_base64,
-      imageMimeType: input.image_mime_type,
-      existingNotebooks: existingNotebooks.map((n) => n.name),
-      isOnline: true,
-    });
+    const preAnalyzed = body.ai_analysis as
+      | {
+          title?: string;
+          summary?: string;
+          visual_explanation?: string | null;
+          ocr_text?: string | null;
+          key_concepts?: string[];
+          suggested_notebook?: string;
+          visual_regions?: unknown[];
+        }
+      | undefined;
+
+    let aiResult;
+    if (preAnalyzed && typeof preAnalyzed.summary === 'string' && typeof preAnalyzed.title === 'string') {
+      const searchable = [preAnalyzed.title, preAnalyzed.summary, preAnalyzed.visual_explanation, preAnalyzed.ocr_text]
+        .filter(Boolean)
+        .join('\n\n');
+      const { cloudEmbedding } = await orchestrator.embedQuery(searchable, true).catch(() => ({
+        cloudEmbedding: null,
+      }));
+      aiResult = {
+        analysis: {
+          title: preAnalyzed.title,
+          summary: preAnalyzed.summary,
+          visual_explanation: preAnalyzed.visual_explanation ?? null,
+          ocr_text: preAnalyzed.ocr_text ?? null,
+          key_concepts: Array.isArray(preAnalyzed.key_concepts) ? preAnalyzed.key_concepts : [],
+          suggested_notebook: preAnalyzed.suggested_notebook || 'General',
+          visual_regions: input.visual_regions ?? [],
+        },
+        providerUsed: 'cloud' as const,
+        needsVisualAnalysis: false,
+        embedding: cloudEmbedding,
+        chunks: [] as Array<{ chunk_index: number; content: string; embedding: number[] }>,
+      };
+    } else {
+      aiResult = await orchestrator.processCapture({
+        type: input.type,
+        titleHint: input.title,
+        textContent: input.raw_content ?? input.extracted_text,
+        sourceUrl: input.source_url,
+        imageBase64: input.image_base64,
+        imageMimeType: input.image_mime_type,
+        existingNotebooks: existingNotebooks.map((n) => n.name),
+        isOnline: true,
+      });
+    }
 
     let notebookId = input.notebook_id ?? null;
     if (!notebookId) {
@@ -102,6 +139,7 @@ export async function POST(request: Request) {
       raw_content: input.raw_content ?? null,
       extracted_text: aiResult.analysis.ocr_text ?? input.extracted_text ?? null,
       visual_explanation: aiResult.analysis.visual_explanation,
+      visual_regions: input.visual_regions ?? aiResult.analysis.visual_regions ?? [],
       summary: aiResult.analysis.summary,
       key_concepts: aiResult.analysis.key_concepts,
       source_url: input.source_url ?? null,
