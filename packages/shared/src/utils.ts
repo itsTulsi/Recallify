@@ -156,3 +156,29 @@ export function isTimestampInDateBounds(
   if (bounds.to_date && ts > new Date(bounds.to_date).getTime()) return false;
   return true;
 }
+
+const PINNED_STARTER_ORDER: Record<string, number> = {
+  general: 0,
+  research: 1,
+  engineering: 2,
+  design: 3,
+};
+
+/**
+ * Deterministically orders notebooks so UI lists never shuffle across reloads or IndexedDB/Postgres syncs.
+ */
+export function sortNotebooks<T extends { id: string; name: string }>(notebooks: T[]): T[] {
+  return [...notebooks].sort((a, b) => {
+    const aPinned = PINNED_STARTER_ORDER[a.name.trim().toLowerCase()];
+    const bPinned = PINNED_STARTER_ORDER[b.name.trim().toLowerCase()];
+    if (aPinned !== undefined && bPinned !== undefined && aPinned !== bPinned) {
+      return aPinned - bPinned;
+    }
+    if (aPinned !== undefined && bPinned === undefined) return -1;
+    if (aPinned === undefined && bPinned !== undefined) return 1;
+
+    const byName = a.name.trim().localeCompare(b.name.trim(), undefined, { sensitivity: 'base' });
+    if (byName !== 0) return byName;
+    return a.id.localeCompare(b.id);
+  });
+}

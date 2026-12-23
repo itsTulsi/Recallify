@@ -3,6 +3,8 @@ import http from 'node:http';
 import https from 'node:https';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
+import { getAuthContext } from '@/lib/auth-helpers';
+import { enforceAIRateLimit } from '@/lib/rate-limit';
 
 const ExtractUrlSchema = z.object({
   url: z.string().url(),
@@ -155,6 +157,10 @@ function stripHtmlToText(html: string): { title: string; text: string } {
 
 export async function POST(request: Request) {
   try {
+    const auth = await getAuthContext(request).catch(() => null);
+    const limited = await enforceAIRateLimit(request, auth, { scope: 'extract_url' });
+    if (limited) return limited;
+
     const body = await request.json();
     const { url } = ExtractUrlSchema.parse(body);
     const parsedUrl = new URL(url);

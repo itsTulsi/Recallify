@@ -14,6 +14,9 @@ export interface Notebook {
   icon: string;
   color: string;
   is_ai_generated: boolean;
+  share_slug?: string | null;
+  is_public?: boolean;
+  shared_at?: string | null;
   created_at: string;
   updated_at: string;
   capture_count?: number;

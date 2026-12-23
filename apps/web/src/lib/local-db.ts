@@ -3,6 +3,7 @@ import {
   buildSearchableCaptureText,
   cosineSimilarity,
   isTimestampInDateBounds,
+  sortNotebooks,
   type Capture,
   type Notebook,
   type SearchFilters,
@@ -48,8 +49,8 @@ const STARTER_NOTEBOOKS: Array<{ name: string; color: string; icon: string; desc
 ];
 
 export async function ensureLocalStarterNotebooks(userId = 'local-user'): Promise<LocalNotebook[]> {
-  const existing = await localDb.notebooks.toArray();
-  if (existing.length > 0) return existing;
+  const existing = (await localDb.notebooks.toArray()).filter((n) => n.user_id === userId);
+  if (existing.length > 0) return sortNotebooks(existing);
 
   const now = new Date().toISOString();
   const seeded: LocalNotebook[] = STARTER_NOTEBOOKS.map((nb) => ({
@@ -66,7 +67,17 @@ export async function ensureLocalStarterNotebooks(userId = 'local-user'): Promis
   }));
 
   await localDb.notebooks.bulkPut(seeded);
-  return seeded;
+  return sortNotebooks(seeded);
+}
+
+export async function clearCloudCachedWorkspace(): Promise<void> {
+  const allCaps = await localDb.captures.toArray();
+  const cloudCapIds = allCaps.filter((c) => c.user_id !== 'local-user').map((c) => c.id);
+  if (cloudCapIds.length > 0) await localDb.captures.bulkDelete(cloudCapIds);
+
+  const allNbs = await localDb.notebooks.toArray();
+  const cloudNbIds = allNbs.filter((n) => n.user_id !== 'local-user').map((n) => n.id);
+  if (cloudNbIds.length > 0) await localDb.notebooks.bulkDelete(cloudNbIds);
 }
 
 export async function resolveOrCreateLocalNotebook(
@@ -74,7 +85,7 @@ export async function resolveOrCreateLocalNotebook(
   userId = 'local-user'
 ): Promise<LocalNotebook> {
   const clean = name.trim().slice(0, 80) || 'General';
-  const existing = await localDb.notebooks.toArray();
+  const existing = (await localDb.notebooks.toArray()).filter((n) => n.user_id === userId);
   const found = existing.find((n) => n.name.toLowerCase() === clean.toLowerCase());
   if (found) return found;
 

@@ -35,9 +35,14 @@ create table if not exists public.users (
   email text not null unique,
   password_hash text not null,
   name text,
+  auth_provider text not null default 'password',
+  google_sub text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.users add column if not exists auth_provider text not null default 'password';
+alter table public.users add column if not exists google_sub text;
 
 create unique index if not exists idx_users_email_lower
   on public.users (lower(email));
@@ -55,8 +60,35 @@ create table if not exists public.notebooks (
   icon text not null default 'folder',
   color text not null default '#1a66ff',
   is_ai_generated boolean not null default false,
+  share_slug text unique,
+  is_public boolean not null default false,
+  shared_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
+);
+
+alter table public.notebooks add column if not exists share_slug text;
+alter table public.notebooks add column if not exists is_public boolean not null default false;
+alter table public.notebooks add column if not exists shared_at timestamptz;
+create unique index if not exists idx_notebooks_share_slug
+  on public.notebooks (share_slug) where share_slug is not null;
+
+create table if not exists public.password_reset_tokens (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.users(id) on delete cascade,
+  token_hash text not null unique,
+  expires_at timestamptz not null,
+  used_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_password_reset_user_id
+  on public.password_reset_tokens (user_id, expires_at desc);
+
+create table if not exists public.ai_rate_limits (
+  bucket_key text primary key,
+  count integer not null default 0,
+  reset_at timestamptz not null
 );
 
 create unique index if not exists idx_notebooks_user_name_unique

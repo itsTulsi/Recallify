@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import type { Capture, Notebook, SearchFilters, SearchResult } from '@recallify/shared';
+import { sortNotebooks, type Capture, type Notebook, type SearchFilters, type SearchResult } from '@recallify/shared';
 import { getPool, toSqlVector } from './client';
 import { getScreenshotApiUrl } from './storage';
 
@@ -15,13 +15,13 @@ export function pickNotebookColor(seed: string): string {
 
 export async function listNotebooks(userId: string, pool: Pool = getPool()): Promise<Notebook[]> {
   const { rows } = await pool.query<Notebook>(
-    `select id, user_id, name, description, icon, color, is_ai_generated, created_at, updated_at
+    `select id, user_id, name, description, icon, color, is_ai_generated, share_slug, is_public, shared_at, created_at, updated_at
      from public.notebooks
      where user_id = $1
-     order by name asc`,
+     order by lower(name) asc, id asc`,
     [userId]
   );
-  return rows;
+  return sortNotebooks(rows);
 }
 
 export async function upsertNotebook(

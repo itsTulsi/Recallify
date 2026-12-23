@@ -10,9 +10,14 @@ export const NOTEBOOK_PALETTE = [
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
-/** Folder colour for a notebook: its own colour when valid, otherwise a palette colour by position. */
-export function notebookColor(nb: { color?: string | null }, index: number): string {
+/** Folder colour for a notebook: its own valid hex colour, or a deterministic colour hashed from its name. */
+export function notebookColor(nb: { name?: string; color?: string | null }, _index = 0): string {
   const c = nb.color?.trim();
   if (c && HEX.test(c) && c.toLowerCase() !== '#dfb6b2') return c;
-  return NOTEBOOK_PALETTE[index % NOTEBOOK_PALETTE.length]!;
+  const seed = (nb.name ?? 'general').trim().toLowerCase();
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return NOTEBOOK_PALETTE[hash % NOTEBOOK_PALETTE.length]!;
 }

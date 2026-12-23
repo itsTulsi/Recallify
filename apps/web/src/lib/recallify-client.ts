@@ -2,6 +2,7 @@ import { AIOrchestrator } from '@recallify/ai';
 import {
   buildSearchableCaptureText,
   extractDomain,
+  sortNotebooks,
   type AIAnalysisResult,
   type AIProviderType,
   type Capture,
@@ -88,31 +89,50 @@ export async function loadWorkspaceData(accessToken: string | null): Promise<{
         const { captures } = (await capRes.json()) as { captures: Capture[] };
         const { notebooks } = (await nbRes.json()) as { notebooks: Notebook[] };
 
-        // Cache into IndexedDB for instant offline availability
+        // Clear stale local cloud cache from other accounts before putting fresh user data
+        const existingCaps = await localDb.captures.toArray();
+        const staleCapIds = existingCaps
+          .filter((c) => c.user_id !== 'local-user' && c.sync_status === 'synced')
+          .map((c) => c.id);
+        if (staleCapIds.length > 0) await localDb.captures.bulkDelete(staleCapIds);
+
+        const existingNbs = await localDb.notebooks.toArray();
+        const staleNbIds = existingNbs
+          .filter((n) => n.user_id !== 'local-user' && n.sync_status === 'synced')
+          .map((n) => n.id);
+        if (staleNbIds.length > 0) await localDb.notebooks.bulkDelete(staleNbIds);
+
+        const sortedNbs = sortNotebooks(notebooks);
         await localDb.notebooks.bulkPut(
-          notebooks.map((n) => ({ ...n, sync_status: 'synced' as const }))
+          sortedNbs.map((n) => ({ ...n, sync_status: 'synced' as const }))
         );
         await localDb.captures.bulkPut(
           captures.map((c) => ({ ...c, sync_status: 'synced' as const }))
         );
 
         const localCaps = await localDb.captures.orderBy('captured_at').reverse().toArray();
-        return { captures: localCaps, notebooks, source: 'cloud' };
+        return { captures: localCaps, notebooks: sortedNbs, source: 'cloud' };
       }
     } catch {
       // Fall back to local IndexedDB cache
     }
   }
 
-  const notebooks = await ensureLocalStarterNotebooks();
-  const captures = await localDb.captures.orderBy('captured_at').reverse().toArray();
-  const nbMap = new Map(notebooks.map((n) => [n.id, n]));
+  const starterNbs = await ensureLocalStarterNotebooks('local-user');
+  const allCaps = await localDb.captures.orderBy('captured_at').reverse().toArray();
+  const captures = accessToken ? allCaps : allCaps.filter((c) => c.user_id === 'local-user');
+  const allNbs = await localDb.notebooks.toArray();
+  const notebooks = sortNotebooks(
+    accessToken ? allNbs : allNbs.filter((n) => n.user_id === 'local-user')
+  );
+  const finalNbs = notebooks.length > 0 ? notebooks : starterNbs;
+  const nbMap = new Map(finalNbs.map((n) => [n.id, n]));
   const enriched = captures.map((c) => ({
     ...c,
     notebook: c.notebook_id ? nbMap.get(c.notebook_id) ?? null : null,
   }));
 
-  return { captures: enriched, notebooks, source: 'local' };
+  return { captures: enriched, notebooks: finalNbs, source: 'local' };
 }
 
 export async function createCaptureWithAI(
@@ -185,10 +205,17 @@ export async function createCaptureWithAI(
           aiSettings,
         }),
       });
+      if (analyzeRes.status === 429) {
+        const errData = (await analyzeRes.json().catch(() => ({}))) as { error?: string };
+        throw new Error(
+          errData.error || 'Guest AI limit reached. Sign in to continue with higher limits.'
+        );
+      }
       if (analyzeRes.ok) {
         aiResult = await analyzeRes.json();
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && /limit|quota/i.test(err.message)) throw err;
       // Fall back to direct in-browser AIOrchestrator (Ollama + Tesseract)
     }
   }
@@ -393,6 +420,12 @@ export async function reanalyzeScreenshotCapture(
         aiSettings,
       }),
     });
+    if (res.status === 429) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(
+        errData.error || 'Guest AI limit reached. Sign in to continue with higher limits.'
+      );
+    }
     if (res.ok) aiResult = await res.json();
   }
 

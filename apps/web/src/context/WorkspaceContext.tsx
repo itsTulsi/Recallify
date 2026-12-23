@@ -11,10 +11,10 @@ import {
 } from 'react';
 import { useRouter } from 'next/navigation';
 import type { AIHealthStatus, AIRuntimeSettings, CaptureType, Notebook } from '@recallify/shared';
-import { AuthModal } from '@/components/AuthModal';
+import { AuthModal, type AuthModalMode } from '@/components/AuthModal';
 import { CaptureComposerModal } from '@/components/CaptureComposerModal';
 import { SearchCommandModal } from '@/components/SearchCommandModal';
-import { localDb, type LocalCapture } from '@/lib/local-db';
+import { clearCloudCachedWorkspace, localDb, type LocalCapture } from '@/lib/local-db';
 import { NOTEBOOK_PALETTE, notebookColor } from '@/lib/notebook-colors';
 import {
   createCaptureWithAI,
@@ -68,6 +68,7 @@ interface WorkspaceValue {
   openSearch: () => void;
   openAuth: () => void;
   openCapture: (id: string) => void;
+  trySampleScreenshot: () => Promise<void>;
 }
 
 const WorkspaceContext = createContext<WorkspaceValue | null>(null);
@@ -87,6 +88,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [dbConfigured, setDbConfigured] = useState(false);
+  const [googleConfigured, setGoogleConfigured] = useState(false);
+  const [authInitialMode, setAuthInitialMode] = useState<AuthModalMode>('signin');
+  const [authResetToken, setAuthResetToken] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
   const [isOnline, setIsOnline] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [aiHealth, setAiHealth] = useState<AIHealthStatus | null>(null);
@@ -162,10 +167,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         if (res.ok) {
           const data = (await res.json()) as {
             dbConfigured?: boolean;
+            googleConfigured?: boolean;
             user?: { email: string } | null;
             token?: string | null;
           };
           setDbConfigured(Boolean(data.dbConfigured));
+          setGoogleConfigured(Boolean(data.googleConfigured));
           token = data.token ?? null;
           applyToken(token);
           setUserEmail(data.user?.email ?? null);
@@ -174,6 +181,22 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         // Offline
       }
       await Promise.all([refresh(token), refreshHealth()]);
+
+      // Handle Google OAuth error redirects or Password Reset links
+      if (typeof window !== 'undefined') {
+        const sp = new URLSearchParams(window.location.search);
+        const resetTok = sp.get('reset_token');
+        const errParam = sp.get('auth_error');
+        if (resetTok) {
+          setAuthResetToken(resetTok);
+          setAuthInitialMode('reset');
+          setAuthOpen(true);
+        } else if (errParam) {
+          setAuthError(errParam);
+          setAuthInitialMode('signin');
+          setAuthOpen(true);
+        }
+      }
     }
     init();
 
@@ -319,6 +342,28 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     [openCapture, refresh]
   );
 
+  const trySampleScreenshot = useCallback(async () => {
+    const res = await fetch('/sample-diagram.png');
+    if (!res.ok) throw new Error('Could not load sample diagram.');
+    const blob = await res.blob();
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () =>
+        typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Failed to read image'));
+      reader.onerror = () => reject(new Error('Failed to read sample image'));
+      reader.readAsDataURL(blob);
+    });
+
+    await handleCreateCapture({
+      type: 'screenshot',
+      title: 'Inclined Plane Free-Body Diagram',
+      raw_content: 'Sample Physics Mechanics diagram with force decomposition and common exam pitfalls.',
+      source_url: typeof window !== 'undefined' ? `${window.location.origin}/sample-diagram.png` : null,
+      image_base64: dataUrl,
+      image_mime_type: 'image/png',
+    });
+  }, [handleCreateCapture]);
+
   const createNotebook = useCallback(
     async (name: string) => {
       if (tokenRef.current && isOnline) {
@@ -427,8 +472,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setComposerOpen(true);
     },
     openSearch: () => setSearchOpen(true),
-    openAuth: () => setAuthOpen(true),
+    openAuth: () => {
+      setAuthInitialMode('signin');
+      setAuthResetToken('');
+      setAuthError(null);
+      setAuthOpen(true);
+    },
     openCapture,
+    trySampleScreenshot,
   };
 
   return (
@@ -454,13 +505,20 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       <AuthModal
         open={authOpen}
         dbConfigured={dbConfigured}
+        googleConfigured={googleConfigured}
         userEmail={userEmail}
         accessToken={accessToken}
+        initialMode={authInitialMode}
+        initialResetToken={authResetToken}
+        initialError={authError}
         onClose={() => setAuthOpen(false)}
-        onAuthChanged={(token, email) => {
+        onAuthChanged={async (token, email) => {
+          if (!token) {
+            await clearCloudCachedWorkspace();
+          }
           applyToken(token);
           setUserEmail(email);
-          refresh(token);
+          await refresh(token);
         }}
       />
     </WorkspaceContext.Provider>

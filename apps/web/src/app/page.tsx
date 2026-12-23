@@ -11,6 +11,7 @@ import {
 import { EMPTY_DATE_FILTER, isDateFilterActive } from '@/components/DateFilterControl';
 import { MemoryDetail } from '@/components/MemoryDetail';
 import { MemoryList, type ListTab } from '@/components/MemoryList';
+import { WelcomeLanding } from '@/components/WelcomeLanding';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import { TYPE_META } from '@/lib/capture-ui';
 import { isCaptureQueued } from '@/lib/sync-engine';
@@ -38,6 +39,7 @@ export default function WorkspacePage() {
     notebookColors,
     loading,
     accessToken,
+    userEmail,
     pendingSyncCount,
     starred,
     toggleStar,
@@ -45,6 +47,8 @@ export default function WorkspacePage() {
     deleteCapture,
     reanalyze,
     openComposer,
+    openAuth,
+    trySampleScreenshot,
     setActiveCaptureId,
   } = useWorkspace();
 
@@ -167,6 +171,26 @@ export default function WorkspacePage() {
         activeCapture.needs_visual_analysis ? 1 : 0,
       ].join('|')
     : 'empty';
+
+  const showWelcomeLanding =
+    !loading &&
+    captures.length === 0 &&
+    type === 'all' &&
+    !notebookId &&
+    !tag &&
+    !requestedId &&
+    !isDateFilterActive(dateFilter);
+
+  if (showWelcomeLanding) {
+    return (
+      <WelcomeLanding
+        userEmail={userEmail}
+        onTrySample={trySampleScreenshot}
+        onCaptureOwn={() => openComposer('screenshot')}
+        onOpenAuth={openAuth}
+      />
+    );
+  }
 
   return (
     <div className="flex h-full gap-5 px-3 pb-3 pt-5 md:px-5 md:pb-4">

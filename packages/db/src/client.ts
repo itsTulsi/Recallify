@@ -82,14 +82,25 @@ export async function ensureDatabaseSchema(): Promise<void> {
           users_tbl: string | null;
           captures_tbl: string | null;
           match_fn: string | null;
+          reset_tbl: string | null;
+          rate_tbl: string | null;
+          share_col: string | null;
         }>(
           `select
              to_regclass('public.users')::text as users_tbl,
              to_regclass('public.captures')::text as captures_tbl,
-             to_regproc('public.match_captures')::text as match_fn`
+             to_regproc('public.match_captures')::text as match_fn,
+             to_regclass('public.password_reset_tokens')::text as reset_tbl,
+             to_regclass('public.ai_rate_limits')::text as rate_tbl,
+             (
+               select column_name::text
+               from information_schema.columns
+               where table_schema = 'public' and table_name = 'notebooks' and column_name = 'share_slug'
+               limit 1
+             ) as share_col`
         );
         const row = check.rows[0];
-        if (row?.users_tbl && row.captures_tbl && row.match_fn) {
+        if (row?.users_tbl && row.captures_tbl && row.match_fn && row.reset_tbl && row.rate_tbl && row.share_col) {
           return;
         }
         await pool.query(INITIAL_SCHEMA_SQL);

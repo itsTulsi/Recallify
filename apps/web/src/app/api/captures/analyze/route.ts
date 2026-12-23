@@ -3,6 +3,8 @@ import { NextResponse } from 'next/server';
 import { AIOrchestrator } from '@recallify/ai';
 import { CaptureTypeSchema, type AIRuntimeSettings } from '@recallify/shared';
 import { z } from 'zod';
+import { getAuthContext } from '@/lib/auth-helpers';
+import { enforceAIRateLimit } from '@/lib/rate-limit';
 import { getServerAISettings } from '@/lib/settings';
 
 const AnalyzeBodySchema = z.object({
@@ -19,9 +21,19 @@ const AnalyzeBodySchema = z.object({
 
 export async function POST(request: Request) {
   try {
+    const auth = await getAuthContext(request).catch(() => null);
     const json = await request.json();
     const parsed = AnalyzeBodySchema.parse(json);
-    const settings = getServerAISettings(parsed.aiSettings as Partial<AIRuntimeSettings> | undefined);
+    const customSettings = parsed.aiSettings as Partial<AIRuntimeSettings> | undefined;
+
+    const rateLimited = await enforceAIRateLimit(request, auth, {
+      hasCustomApiKey: Boolean(customSettings?.cloudApiKey?.trim()),
+      preferLocal: Boolean(customSettings?.preferOffline),
+      scope: 'analyze',
+    });
+    if (rateLimited) return rateLimited;
+
+    const settings = getServerAISettings(customSettings);
     const orchestrator = new AIOrchestrator(settings, { fetchFn: ipv4Fetch });
 
     const result = await orchestrator.processCapture({
